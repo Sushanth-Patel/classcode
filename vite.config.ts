@@ -9,6 +9,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(import.meta.dirname, 'index.html'),
+        chat: resolve(import.meta.dirname, 'chat/index.html'),
         admin: resolve(import.meta.dirname, 'admin/index.html'),
         submit: resolve(import.meta.dirname, 'submit/index.html'),
       },

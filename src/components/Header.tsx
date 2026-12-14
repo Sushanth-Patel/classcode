@@ -1,28 +1,20 @@
-import { Code2, Home, LogIn, LogOut, Send, ShieldCheck, UserPlus } from 'lucide-react';
-import type { RealtimeState } from '../types';
+import { Code2, Home, LogIn, LogOut, MessageCircle, Send, ShieldCheck, UserPlus } from 'lucide-react';
 
-export type AppRoute = 'visitor' | 'login' | 'register' | 'submit' | 'admin';
+export type AppRoute = 'visitor' | 'chat' | 'login' | 'register' | 'submit' | 'admin';
 
 interface HeaderProps {
   route: AppRoute;
   onNavigate: (route: AppRoute) => void;
-  realtimeState?: RealtimeState;
+  onOpenJoinChat: () => void;
   isAuthenticated: boolean;
   isAdmin: boolean;
   onSignOut: () => void;
 }
 
-const STATUS_LABELS: Record<RealtimeState, string> = {
-  live: 'Live',
-  connecting: 'Connecting',
-  reconnecting: 'Reconnecting',
-  offline: 'Offline',
-};
-
 export function Header({
   route,
   onNavigate,
-  realtimeState,
+  onOpenJoinChat,
   isAuthenticated,
   isAdmin,
   onSignOut,
@@ -45,16 +37,6 @@ export function Header({
         </a>
 
         <div className="header-actions">
-          {realtimeState && (
-            <span
-              className={`status-pill ${realtimeState === 'live' ? 'live' : ''}`}
-              title="Automatically synced in real time"
-            >
-              <span className="status-dot" />
-              <span>{STATUS_LABELS[realtimeState]}</span>
-            </span>
-          )}
-
           {route !== 'visitor' && (
             <a
               href="/"
@@ -68,6 +50,15 @@ export function Header({
               <span>Home</span>
             </a>
           )}
+
+          <button
+            type="button"
+            className="btn btn-sm btn-chat-nav"
+            onClick={onOpenJoinChat}
+          >
+            <MessageCircle size={13} />
+            <span>Join Chat</span>
+          </button>
 
           {!isAuthenticated ? (
             <>

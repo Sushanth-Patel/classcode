@@ -4,6 +4,7 @@ import { Send, ShieldAlert } from 'lucide-react';
 import { AuthView } from './components/AuthView';
 import { CodeSymbolsBg } from './components/CodeSymbolsBg';
 import { Header, type AppRoute } from './components/Header';
+import { CHAT_NICKNAME_STORAGE_KEY, JoinChatModal } from './components/JoinChatModal';
 import { VisitorPage } from './components/VisitorPage';
 import { useMessages } from './hooks/useMessages';
 import {
@@ -23,12 +24,19 @@ const SubmitPage = lazy(() =>
   import('./components/SubmitPage').then((mod) => ({ default: mod.SubmitPage })),
 );
 
+const ChatPage = lazy(() =>
+  import('./components/ChatPage').then((mod) => ({ default: mod.ChatPage })),
+);
+
 function detectRoute(): AppRoute {
   if (typeof window === 'undefined') return 'visitor';
   const path = window.location.pathname.toLowerCase();
   const hash = window.location.hash.toLowerCase();
   if (path === '/admin' || path.startsWith('/admin/') || hash === '#/admin') {
     return 'admin';
+  }
+  if (path === '/chat' || path.startsWith('/chat/') || hash === '#/chat') {
+    return 'chat';
   }
   if (path === '/submit' || path.startsWith('/submit/') || hash === '#/submit') {
     return 'submit';
@@ -48,6 +56,11 @@ export function App() {
   const [authReady, setAuthReady] = useState<boolean>(!isSupabaseConfigured);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [onlineCount, setOnlineCount] = useState<number>(0);
+  const [chatNickname, setChatNickname] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return window.localStorage.getItem(CHAT_NICKNAME_STORAGE_KEY) ?? '';
+  });
+  const [joinModalOpen, setJoinModalOpen] = useState<boolean>(false);
 
   const {
     messages,
@@ -57,7 +70,6 @@ export function App() {
     loadingMore,
     hasMore,
     error,
-    realtimeState,
     latestArrival,
     dismissLatestArrival,
     refresh,
@@ -128,6 +140,8 @@ export function App() {
   useEffect(() => {
     if (route === 'admin') {
       document.title = 'Admin Console — ClassCode';
+    } else if (route === 'chat') {
+      document.title = 'Class Chat — ClassCode';
     } else if (route === 'submit') {
       document.title = 'Share & Requests — ClassCode';
     } else if (route === 'login') {
@@ -135,20 +149,22 @@ export function App() {
     } else if (route === 'register') {
       document.title = 'Register — ClassCode';
     } else {
-      document.title = 'ClassCode — Live Code & Text Dispatches';
+      document.title = 'ClassCode — Code & Text Dispatches';
     }
   }, [route]);
 
   useEffect(() => {
     if (!authReady || route === 'admin' || isAdmin) return;
     const visitPath =
-      route === 'submit'
-        ? '/submit/'
-        : route === 'login'
-          ? '/login/'
-          : route === 'register'
-            ? '/register/'
-            : '/';
+      route === 'chat'
+        ? '/chat/'
+        : route === 'submit'
+          ? '/submit/'
+          : route === 'login'
+            ? '/login/'
+            : route === 'register'
+              ? '/register/'
+              : '/';
     void recordPageVisit(visitPath);
   }, [authReady, route, isAdmin]);
 
@@ -164,13 +180,15 @@ export function App() {
     const targetPath =
       nextRoute === 'admin'
         ? '/admin/'
-        : nextRoute === 'submit'
-          ? '/submit/'
-          : nextRoute === 'login'
-            ? '/login/'
-            : nextRoute === 'register'
-              ? '/register/'
-              : '/';
+        : nextRoute === 'chat'
+          ? '/chat/'
+          : nextRoute === 'submit'
+            ? '/submit/'
+            : nextRoute === 'login'
+              ? '/login/'
+              : nextRoute === 'register'
+                ? '/register/'
+                : '/';
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, '', targetPath);
     }
@@ -193,34 +211,78 @@ export function App() {
     await refresh({ silent: true });
   };
 
-  return (
-    <div className="app-shell">
-      <CodeSymbolsBg />
-      <Header
-        route={route}
-        onNavigate={navigate}
-        realtimeState={realtimeState}
-        isAuthenticated={Boolean(session)}
-        isAdmin={isAdmin}
-        onSignOut={() => void handleSignOut()}
-      />
+  const openJoinChatModal = () => {
+    setJoinModalOpen(true);
+  };
 
-      <main className="main-content">
-        {route === 'visitor' && (
-          <VisitorPage
-            messages={messages}
-            spotlightMessage={spotlightMessage}
-            loading={loading}
-            loadingMore={loadingMore}
-            hasMore={hasMore}
-            error={error}
-            latestArrival={latestArrival}
+  const handleConfirmChatNickname = (nextNickname: string) => {
+    setChatNickname(nextNickname);
+    window.localStorage.setItem(CHAT_NICKNAME_STORAGE_KEY, nextNickname);
+    setJoinModalOpen(false);
+    if (route !== 'chat') {
+      navigate('chat');
+    }
+  };
+
+  const handleCloseJoinModal = () => {
+    setJoinModalOpen(false);
+    if (route === 'chat' && !chatNickname.trim()) {
+      navigate('visitor');
+    }
+  };
+
+  const isChatModalOpen = joinModalOpen || (route === 'chat' && !chatNickname.trim());
+
+  return (
+    <div className={`app-shell ${route === 'chat' ? 'chat-route' : ''}`}>
+      <CodeSymbolsBg />
+      {route !== 'chat' && (
+        <Header
+          route={route}
+          onNavigate={navigate}
+          onOpenJoinChat={openJoinChatModal}
+          isAuthenticated={Boolean(session)}
+          isAdmin={isAdmin}
+          onSignOut={() => void handleSignOut()}
+        />
+      )}
+
+      {route === 'chat' ? (
+        <Suspense
+          fallback={
+            <main className="main-content">
+              <section className="card empty-state">
+                <div className="muted">Opening Class Chat...</div>
+              </section>
+            </main>
+          }
+        >
+          <ChatPage
             isAdmin={isAdmin}
-            onDismissArrival={dismissLatestArrival}
-            onLoadMore={() => void loadMore()}
-            onDeleteMessage={handleAdminDeleteFromHome}
+            onlineCount={onlineCount}
+            nickname={chatNickname}
+            onOpenNicknameModal={openJoinChatModal}
+            onBackHome={() => navigate('visitor')}
           />
-        )}
+        </Suspense>
+      ) : (
+        <main className="main-content">
+          {route === 'visitor' && (
+            <VisitorPage
+              messages={messages}
+              spotlightMessage={spotlightMessage}
+              loading={loading}
+              loadingMore={loadingMore}
+              hasMore={hasMore}
+              error={error}
+              latestArrival={latestArrival}
+              isAdmin={isAdmin}
+              onDismissArrival={dismissLatestArrival}
+              onLoadMore={() => void loadMore()}
+              onDeleteMessage={handleAdminDeleteFromHome}
+              onJoinChat={openJoinChatModal}
+            />
+          )}
 
         {(route === 'login' || route === 'register') && (
           <AuthView
@@ -304,7 +366,16 @@ export function App() {
             </Suspense>
           )
         )}
-      </main>
+        </main>
+      )}
+
+      <JoinChatModal
+        open={isChatModalOpen}
+        initialNickname={chatNickname}
+        isSwitchingNickname={route === 'chat' && Boolean(chatNickname.trim())}
+        onClose={handleCloseJoinModal}
+        onConfirm={handleConfirmChatNickname}
+      />
     </div>
   );
 }
