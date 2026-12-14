@@ -31,7 +31,7 @@ export function Header({
           <span className="brand-mark" aria-hidden="true">
             <Code2 size={18} />
           </span>
-          <span>ShareClassCode</span>
+          <span>ClassCode</span>
         </a>
 
         <div className="header-actions">
@@ -48,18 +48,6 @@ export function Header({
               <span>Home</span>
             </a>
           )}
-
-          <a
-            href="/chat/"
-            className="btn btn-sm btn-chat-nav"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('chat');
-            }}
-          >
-            <MessageCircle size={13} />
-            <span>Join Chat</span>
-          </a>
 
           {!isAuthenticated ? (
             <>
@@ -85,6 +73,18 @@ export function Header({
               >
                 <UserPlus size={13} />
                 <span>Register</span>
+              </a>
+
+              <a
+                href="/chat/"
+                className={`btn btn-sm ${route === 'chat' ? 'btn-primary' : ''}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('chat');
+                }}
+              >
+                <MessageCircle size={13} />
+                <span>Class Chat</span>
               </a>
             </>
           ) : (
@@ -114,6 +114,18 @@ export function Header({
                   <span>Share / Request</span>
                 </a>
               )}
+
+              <a
+                href="/chat/"
+                className={`btn btn-sm ${route === 'chat' ? 'btn-primary' : ''}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('chat');
+                }}
+              >
+                <MessageCircle size={13} />
+                <span>Class Chat</span>
+              </a>
 
               <button type="button" className="btn btn-sm" onClick={onSignOut}>
                 <LogOut size={13} />

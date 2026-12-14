@@ -108,7 +108,7 @@ select {
   z-index: 1;
 }
 
-/* Sparse, darker unique background code symbols with occasional glow */
+/* Dispersed small background code symbols with occasional soft glow */
 .bg-symbols {
   position: fixed;
   inset: 0;
@@ -121,10 +121,10 @@ select {
 .bg-symbol {
   position: absolute;
   font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 700;
-  color: #16120e;
-  opacity: 0.34;
+  font-size: 11px;
+  font-weight: 600;
+  color: #2e241b;
+  opacity: 0.085;
   transform: rotate(var(--sym-rot, 0deg));
   animation-name: symbol-glow;
   animation-timing-function: ease-in-out;
@@ -136,18 +136,18 @@ select {
   42%,
   62%,
   100% {
-    opacity: 0.34;
-    color: #16120e;
+    opacity: 0.085;
+    color: #2e241b;
     text-shadow: none;
     transform: rotate(var(--sym-rot, 0deg)) scale(1);
   }
   52% {
-    opacity: 0.88;
-    color: #0b5e57;
+    opacity: 0.62;
+    color: #0f766e;
     text-shadow:
-      0 0 12px rgba(15, 118, 110, 0.55),
-      0 0 24px rgba(180, 83, 9, 0.3);
-    transform: rotate(var(--sym-rot, 0deg)) scale(1.16);
+      0 0 10px rgba(15, 118, 110, 0.45),
+      0 0 22px rgba(217, 119, 6, 0.25);
+    transform: rotate(var(--sym-rot, 0deg)) scale(1.14);
   }
 }
 
