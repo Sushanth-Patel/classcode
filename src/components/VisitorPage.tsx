@@ -17,7 +17,7 @@ interface VisitorPageProps {
   isAdmin: boolean;
   onDismissArrival: () => void;
   onLoadMore: () => void;
-  onDeleteMessage: (id: number) => Promise<void>;
+  onDeleteMessage: (id: number, imagePath?: string | null) => Promise<void>;
 }
 
 type FormatFilter = 'all' | MessageFormat;

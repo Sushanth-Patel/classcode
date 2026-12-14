@@ -1,11 +1,21 @@
 import { useMemo, useState } from 'react';
-import { Activity, BarChart3, CalendarDays, Clock, RefreshCw, Users } from 'lucide-react';
+import {
+  Activity,
+  BarChart3,
+  CalendarDays,
+  Clock,
+  Radio,
+  RefreshCw,
+  Users,
+} from 'lucide-react';
+import { formatExactTime, formatRelativeTime } from '../lib/formatTime';
 import type { TrafficStats } from '../types';
 
 interface TrafficMonitorProps {
   stats: TrafficStats | null;
   loading: boolean;
   pendingCount: number;
+  onlineCount: number;
   onRefresh: () => void;
 }
 
@@ -28,6 +38,7 @@ export function TrafficMonitor({
   stats,
   loading,
   pendingCount,
+  onlineCount,
   onRefresh,
 }: TrafficMonitorProps) {
   const [range, setRange] = useState<ChartRange>('14d');
@@ -65,8 +76,21 @@ export function TrafficMonitor({
       : chartPoints[chartPoints.length - 1] ?? null;
 
   return (
-    <section aria-label="Traffic monitor" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <section aria-label="Real-time traffic monitor" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="stats-grid">
+        <div
+          className="stat-tile"
+          style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)' }}
+        >
+          <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--accent)' }}>
+            <Radio size={13} /> Online Now
+          </div>
+          <div className="stat-value" style={{ color: 'var(--accent)' }}>
+            {onlineCount}
+          </div>
+          <div className="stat-sub">Live active visitor tabs</div>
+        </div>
+
         <div className="stat-tile">
           <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Activity size={13} /> Today&apos;s Visits
@@ -93,7 +117,7 @@ export function TrafficMonitor({
           </div>
           <div className="stat-value">{stats ? stats.total_visits.toLocaleString() : '—'}</div>
           <div className="stat-sub">
-            {stats ? `${stats.total_unique.toLocaleString()} unique all-time` : 'Cumulative'}
+            {stats ? `${stats.total_unique.toLocaleString()} unique all-time` : 'Recorded in Postgres'}
           </div>
         </div>
 
@@ -115,7 +139,7 @@ export function TrafficMonitor({
             {pendingCount}
           </div>
           <div className="stat-sub">
-            {pendingCount > 0 ? 'Waiting for your review' : 'Queue is clear'}
+            {pendingCount > 0 ? 'Waiting for review' : 'Queue is clear'}
           </div>
         </div>
       </div>
@@ -133,12 +157,12 @@ export function TrafficMonitor({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15 }}>
               <BarChart3 size={16} style={{ color: 'var(--accent)' }} />
-              <span>Traffic Monitor</span>
+              <span>Real-Time Traffic Monitor</span>
             </div>
             <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>
               {activePoint
                 ? `${activePoint.fullLabel}: ${activePoint.visits} visit${activePoint.visits === 1 ? '' : 's'} (${activePoint.unique} unique)`
-                : 'Daily & monthly visitor traffic (UTC)'}
+                : 'Live Postgres traffic data (UTC)'}
             </div>
           </div>
 
@@ -187,17 +211,17 @@ export function TrafficMonitor({
               className="btn btn-sm"
               disabled={loading}
               onClick={onRefresh}
-              title="Refresh traffic stats"
+              title="Refresh live traffic stats"
             >
               <RefreshCw size={13} />
-              <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
+              <span>{loading ? 'Loading...' : 'Refresh'}</span>
             </button>
           </div>
         </div>
 
         {chartPoints.length === 0 ? (
           <div className="muted" style={{ fontSize: 13, padding: '20px 0' }}>
-            {loading ? 'Loading traffic statistics...' : 'No traffic data yet.'}
+            {loading ? 'Loading real-time traffic statistics...' : 'No recorded visits yet.'}
           </div>
         ) : (
           <div
@@ -207,7 +231,7 @@ export function TrafficMonitor({
             }}
           >
             {chartPoints.map((point, idx) => {
-              const pct = point.visits === 0 ? 3 : Math.max(8, Math.round((point.visits / maxVisits) * 100));
+              const pct = point.visits === 0 ? 0 : Math.max(10, Math.round((point.visits / maxVisits) * 100));
               const showLabel =
                 range !== '30d' || idx % 5 === 0 || idx === chartPoints.length - 1;
               return (
@@ -218,17 +242,39 @@ export function TrafficMonitor({
                   onMouseEnter={() => setHoveredIdx(idx)}
                   onMouseLeave={() => setHoveredIdx(null)}
                 >
-                  <div
-                    className="bar-fill"
-                    style={{
-                      height: `${pct}%`,
-                      opacity: point.visits === 0 ? 0.2 : hoveredIdx === idx ? 1 : 0.85,
-                    }}
-                  />
+                  {point.visits > 0 && <span className="bar-count">{point.visits}</span>}
+                  {point.visits > 0 && (
+                    <div
+                      className="bar-fill"
+                      style={{
+                        height: `${pct}%`,
+                        opacity: hoveredIdx === idx ? 1 : 0.85,
+                      }}
+                    />
+                  )}
                   <span className="bar-label">{showLabel ? point.label : ''}</span>
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {stats && stats.recent_visits && stats.recent_visits.length > 0 && (
+          <div className="visit-stream" aria-label="Recent live visits">
+            <div style={{ fontSize: 12, fontWeight: 600 }} className="muted">
+              Latest Recorded Page Visits (Live Stream)
+            </div>
+            {stats.recent_visits.slice(0, 6).map((v) => (
+              <div key={v.id} className="visit-stream-row">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="badge badge-mono">{v.visit_path}</span>
+                  <span className="muted mono">visitor:{v.visitor_tag}</span>
+                </div>
+                <span className="timestamp" title={formatExactTime(v.visited_at)}>
+                  {formatRelativeTime(v.visited_at)}
+                </span>
+              </div>
+            ))}
           </div>
         )}
       </div>

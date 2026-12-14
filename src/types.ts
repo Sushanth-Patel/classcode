@@ -7,6 +7,8 @@ export interface MessageRow {
   content: string;
   format: MessageFormat;
   source_filename: string | null;
+  image_url: string | null;
+  image_path: string | null;
   is_pinned: boolean;
   status: MessageStatus;
   is_admin_post: boolean;
@@ -24,6 +26,8 @@ export interface MessageDraft {
   content: string;
   format: MessageFormat;
   source_filename: string | null;
+  image_url: string | null;
+  image_path: string | null;
   is_pinned: boolean;
 }
 
@@ -41,6 +45,13 @@ export interface MonthlyTrafficPoint {
   unique_visitors: number;
 }
 
+export interface RecentVisit {
+  id: number;
+  visit_path: string;
+  visitor_tag: string;
+  visited_at: string;
+}
+
 export interface TrafficStats {
   today_visits: number;
   today_unique: number;
@@ -50,4 +61,5 @@ export interface TrafficStats {
   total_unique: number;
   daily: DailyTrafficPoint[];
   monthly: MonthlyTrafficPoint[];
+  recent_visits: RecentVisit[];
 }

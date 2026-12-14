@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { getExtension, validateImageFile } from './fileUtils';
 import type { MessageDraft, MessageRow, TrafficStats } from '../types';
 
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL ?? '').trim();
@@ -37,6 +38,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   : null;
 
 export const PAGE_SIZE = 20;
+const IMAGE_BUCKET = 'post-images';
 
 export async function fetchPinnedMessage(): Promise<MessageRow | null> {
   if (!supabase) return null;
@@ -198,8 +200,6 @@ export async function signInUnified(
   if (!supabase) throw new Error('Supabase is not configured.');
   const trimmed = identifier.trim();
 
-  // Route username logins (e.g., "Sushanth Patel") or the internal admin email
-  // through the admin-login Edge Function (bcrypt check + magiclink OTP exchange).
   if (!trimmed.includes('@') || trimmed.toLowerCase() === 'sushanthpatel.admin@classcode.app') {
     const res = await fetch(`${supabaseUrl}/functions/v1/admin-login`, {
       method: 'POST',
@@ -276,6 +276,42 @@ export async function changeAdminPassword(
   }
 }
 
+export async function uploadPostImage(
+  file: File,
+  userId: string,
+): Promise<{ imageUrl: string; imagePath: string }> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  validateImageFile(file);
+
+  const extFromName = getExtension(file.name);
+  const extFromMime = file.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+  const ext = ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extFromName)
+    ? extFromName
+    : extFromMime;
+
+  const uniqueId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+  const imagePath = `${userId}/${uniqueId}.${ext}`;
+  const { error: uploadErr } = await supabase.storage
+    .from(IMAGE_BUCKET)
+    .upload(imagePath, file, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: file.type || `image/${ext === 'jpg' ? 'jpeg' : ext}`,
+    });
+
+  if (uploadErr) throw uploadErr;
+
+  const { data } = supabase.storage.from(IMAGE_BUCKET).getPublicUrl(imagePath);
+  return {
+    imageUrl: data.publicUrl,
+    imagePath,
+  };
+}
+
 export async function publishAdminMessage(
   draft: MessageDraft,
   adminId: string,
@@ -296,11 +332,13 @@ export async function publishAdminMessage(
     content: draft.content,
     format: draft.format,
     source_filename: draft.source_filename?.trim() || null,
+    image_url: draft.image_url,
+    image_path: draft.image_path,
     is_pinned: draft.is_pinned,
     status: 'approved',
     is_admin_post: true,
     author_id: adminId,
-    author_name: authorName?.trim() || 'Admin',
+    author_name: authorName?.trim() || 'Sushanth Patel',
     reviewed_at: new Date().toISOString(),
     reviewed_by: adminId,
   };
@@ -327,11 +365,13 @@ export async function submitUserRequest(
     content: draft.content,
     format: draft.format,
     source_filename: draft.source_filename?.trim() || null,
+    image_url: draft.image_url,
+    image_path: draft.image_path,
     is_pinned: false,
     status: 'pending',
     is_admin_post: false,
     author_id: userId,
-    author_name: authorName.trim().slice(0, 120) || 'Community Member',
+    author_name: authorName.trim().slice(0, 120) || 'Member',
   };
 
   const { data, error } = await supabase
@@ -355,6 +395,8 @@ export async function updatePendingSubmission(
     content: draft.content,
     format: draft.format,
     source_filename: draft.source_filename?.trim() || null,
+    image_url: draft.image_url,
+    image_path: draft.image_path,
   };
 
   const { data, error } = await supabase
@@ -386,6 +428,8 @@ export async function updateMessage(id: number, draft: MessageDraft): Promise<Me
     content: draft.content,
     format: draft.format,
     source_filename: draft.source_filename?.trim() || null,
+    image_url: draft.image_url,
+    image_path: draft.image_path,
     is_pinned: draft.is_pinned,
   };
 
@@ -449,13 +493,17 @@ export async function toggleMessagePin(id: number, shouldPin: boolean): Promise<
   if (error) throw error;
 }
 
-export async function deleteMessage(id: number): Promise<void> {
+export async function deleteMessage(id: number, imagePath?: string | null): Promise<void> {
   if (!supabase) throw new Error('Supabase is not configured.');
   const { error } = await supabase.from('messages').delete().eq('id', id);
   if (error) throw error;
+
+  if (imagePath) {
+    await supabase.storage.from(IMAGE_BUCKET).remove([imagePath]).catch(() => undefined);
+  }
 }
 
-function getOrCreateVisitorKey(): string {
+export function getOrCreateVisitorKey(): string {
   const storageKey = 'classcode_visitor_key';
   const existing = window.localStorage.getItem(storageKey);
   if (existing && existing.length >= 8 && existing.length <= 80) {
@@ -469,15 +517,22 @@ function getOrCreateVisitorKey(): string {
   return generated;
 }
 
+let lastVisitKey = '';
+let lastVisitTimestamp = 0;
+
 export async function recordPageVisit(visitPath: string): Promise<void> {
   if (!supabase || typeof window === 'undefined') return;
   const cleanPath = visitPath.slice(0, 120) || '/';
-  const sessionDedupeKey = `classcode_visit_logged:${cleanPath}`;
-  if (window.sessionStorage.getItem(sessionDedupeKey)) return;
+  const now = Date.now();
+  // Deduplicate React StrictMode double-effects within 2.5s while counting genuine visits/reloads
+  if (lastVisitKey === cleanPath && now - lastVisitTimestamp < 2500) {
+    return;
+  }
+  lastVisitKey = cleanPath;
+  lastVisitTimestamp = now;
 
   try {
     const visitorKey = getOrCreateVisitorKey();
-    window.sessionStorage.setItem(sessionDedupeKey, '1');
     await supabase.from('page_visits').insert({
       visit_path: cleanPath,
       visitor_key: visitorKey,
@@ -501,6 +556,7 @@ export async function fetchTrafficStats(
       total_unique: 0,
       daily: [],
       monthly: [],
+      recent_visits: [],
     };
   }
 

@@ -479,6 +479,69 @@ select {
   justify-content: flex-start;
 }
 
+/* Attached Post Image Glass Frame */
+.post-image-frame {
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--code-border);
+  background: var(--code-bg);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  padding: 6px;
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+}
+
+.post-image-frame:last-child {
+  margin-bottom: 0;
+}
+
+.post-image-btn {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+  border-radius: calc(var(--radius-md) - 4px);
+  overflow: hidden;
+}
+
+.post-image-img {
+  display: block;
+  max-width: 100%;
+  width: auto;
+  max-height: 440px;
+  margin: 0 auto;
+  border-radius: calc(var(--radius-md) - 4px);
+  object-fit: contain;
+}
+
+.modal-image-img {
+  max-height: 70vh;
+}
+
+.image-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  flex-wrap: wrap;
+}
+
+.image-preview-thumb {
+  width: 68px;
+  height: 52px;
+  border-radius: 7px;
+  object-fit: cover;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+}
+
 /* Rendered Message Content & Glass Blocks */
 .markdown-body {
   font-size: 15px;
@@ -968,11 +1031,17 @@ select {
 /* Traffic Monitor */
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
 }
 
-@media (max-width: 780px) {
+@media (max-width: 960px) {
+  .stats-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
   .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1039,11 +1108,39 @@ select {
 .bar-fill {
   width: 100%;
   max-width: 28px;
-  min-height: 3px;
   border-radius: 5px 5px 2px 2px;
   background: var(--accent);
   opacity: 0.85;
   transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.bar-count {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text-secondary);
+  line-height: 1;
+}
+
+.visit-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.visit-stream-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(255, 253, 249, 0.55);
+  border: 1px solid rgba(224, 211, 195, 0.55);
+  flex-wrap: wrap;
 }
 
 .bar-col:hover .bar-fill {

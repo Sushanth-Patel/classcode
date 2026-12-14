@@ -1,7 +1,34 @@
 import type { MessageFormat } from '../types';
 
 export const MAX_TEXT_LENGTH = 200_000;
-export const MAX_FILE_BYTES = 512 * 1024; // 512 KB raw file cap before 200k char validation
+export const MAX_FILE_BYTES = 512 * 1024; // 512 KB raw text cap before 200k char validation
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB image cap matching Storage bucket limit
+export const ACCEPTED_IMAGE_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+];
+
+export function isImageFile(file: File): boolean {
+  if (ACCEPTED_IMAGE_MIME_TYPES.includes(file.type.toLowerCase())) return true;
+  const ext = getExtension(file.name);
+  return ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
+}
+
+export function validateImageFile(file: File): void {
+  const ext = getExtension(file.name);
+  const validExt = ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
+  const validMime = ACCEPTED_IMAGE_MIME_TYPES.includes(file.type.toLowerCase());
+  if (!validMime && !validExt) {
+    throw new Error('Only PNG, JPG, WEBP, and GIF images are supported.');
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    throw new Error(
+      `Image is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is 5 MB.`,
+    );
+  }
+}
 
 export const ACCEPTED_TEXT_EXTENSIONS = [
   '.txt',

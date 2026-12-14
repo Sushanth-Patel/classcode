@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { ShieldAlert, Send } from 'lucide-react';
+import { Send, ShieldAlert } from 'lucide-react';
 import { AuthView } from './components/AuthView';
 import { Header, type AppRoute } from './components/Header';
 import { VisitorPage } from './components/VisitorPage';
@@ -8,6 +8,7 @@ import { useMessages } from './hooks/useMessages';
 import {
   checkIsAdmin,
   deleteMessage,
+  getOrCreateVisitorKey,
   isSupabaseConfigured,
   recordPageVisit,
   supabase,
@@ -45,6 +46,7 @@ export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(!isSupabaseConfigured);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [onlineCount, setOnlineCount] = useState<number>(0);
 
   const {
     messages,
@@ -89,6 +91,39 @@ export function App() {
     return () => subscription.unsubscribe();
   }, []);
 
+  // Real-time Supabase Presence: track active visitor tabs and report live count to Admin
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !authReady) return;
+    const client = supabase;
+    const presenceKey = `${getOrCreateVisitorKey()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const channel = client.channel('classcode-online-presence', {
+      config: { presence: { key: presenceKey } },
+    });
+
+    const updatePresenceCount = () => {
+      const state = channel.presenceState();
+      setOnlineCount(Object.keys(state).length);
+    };
+
+    channel
+      .on('presence', { event: 'sync' }, updatePresenceCount)
+      .on('presence', { event: 'join' }, updatePresenceCount)
+      .on('presence', { event: 'leave' }, updatePresenceCount)
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED' && route !== 'admin' && !isAdmin) {
+          void channel.track({
+            path: route,
+            online_at: new Date().toISOString(),
+          });
+        }
+      });
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [authReady, isAdmin, route]);
+
   useEffect(() => {
     if (route === 'admin') {
       document.title = 'Admin Console — ClassCode';
@@ -104,7 +139,7 @@ export function App() {
   }, [route]);
 
   useEffect(() => {
-    if (route === 'admin' || isAdmin) return;
+    if (!authReady || route === 'admin' || isAdmin) return;
     const visitPath =
       route === 'submit'
         ? '/submit/'
@@ -114,7 +149,7 @@ export function App() {
             ? '/register/'
             : '/';
     void recordPageVisit(visitPath);
-  }, [route, isAdmin]);
+  }, [authReady, route, isAdmin]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -152,8 +187,8 @@ export function App() {
     }
   };
 
-  const handleAdminDeleteFromHome = async (id: number) => {
-    await deleteMessage(id);
+  const handleAdminDeleteFromHome = async (id: number, imagePath?: string | null) => {
+    await deleteMessage(id, imagePath);
     await refresh({ silent: true });
   };
 
@@ -239,7 +274,7 @@ export function App() {
                   <strong>Admin Access Restricted</strong>
                   <div style={{ marginTop: 4 }}>
                     Only the single ClassCode administrator can open the Admin Dashboard. Use{' '}
-                    <strong>Share / Request</strong> to submit code or text for approval.
+                    <strong>Share / Request</strong> to submit code, text, or pictures for approval.
                   </div>
                 </div>
               </div>
@@ -261,6 +296,7 @@ export function App() {
               <AdminPage
                 session={session}
                 pinnedMessage={pinnedMessage}
+                onlineCount={onlineCount}
                 onRefreshPublicFeed={() => refresh({ silent: true })}
               />
             </Suspense>

@@ -8,14 +8,19 @@ import {
   Edit3,
   Eye,
   FileUp,
+  Image as ImageIcon,
+  ImagePlus,
   Send,
   X,
   XCircle,
 } from 'lucide-react';
 import {
+  ACCEPTED_IMAGE_MIME_TYPES,
   ACCEPTED_TEXT_EXTENSIONS,
+  isImageFile,
   MAX_TEXT_LENGTH,
   readTextFileSafely,
+  validateImageFile,
 } from '../lib/fileUtils';
 import { formatExactTime, formatRelativeTime } from '../lib/formatTime';
 import {
@@ -23,6 +28,7 @@ import {
   submitUserRequest,
   supabase,
   updatePendingSubmission,
+  uploadPostImage,
 } from '../lib/supabase';
 import type { MessageDraft, MessageFormat, MessageRow } from '../types';
 import { MessageBody } from './MessageBody';
@@ -42,6 +48,8 @@ const EMPTY_SUBMISSION: Omit<MessageDraft, 'is_pinned'> = {
   content: '',
   format: 'code',
   source_filename: null,
+  image_url: null,
+  image_path: null,
 };
 
 export function SubmitPage({
@@ -51,6 +59,9 @@ export function SubmitPage({
   onNavigateAdmin,
 }: SubmitPageProps) {
   const [draft, setDraft] = useState<Omit<MessageDraft, 'is_pinned'>>(EMPTY_SUBMISSION);
+  const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('write');
   const [isDragging, setIsDragging] = useState(false);
@@ -63,7 +74,16 @@ export function SubmitPage({
   const [readerItem, setReaderItem] = useState<MessageRow | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl && imagePreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(imagePreviewUrl);
+      }
+    };
+  }, [imagePreviewUrl]);
 
   const loadMine = useCallback(async (userId: string) => {
     setLoadingMine(true);
@@ -81,7 +101,6 @@ export function SubmitPage({
     void loadMine(session.user.id);
   }, [loadMine, session.user.id]);
 
-  // Automatic live sync for contributor's own submissions
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
@@ -121,7 +140,36 @@ export function SubmitPage({
     return () => window.clearTimeout(timer);
   }, [actionSuccess]);
 
+  const clearImage = () => {
+    if (imagePreviewUrl && imagePreviewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(imagePreviewUrl);
+    }
+    setPendingImageFile(null);
+    setImagePreviewUrl(null);
+    setDraft((prev) => ({ ...prev, image_url: null, image_path: null }));
+  };
+
+  const handleImageSelected = (file: File) => {
+    setActionError(null);
+    try {
+      validateImageFile(file);
+      if (imagePreviewUrl && imagePreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(imagePreviewUrl);
+      }
+      setPendingImageFile(file);
+      setImagePreviewUrl(URL.createObjectURL(file));
+      setActionSuccess(`Attached picture "${file.name}".`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not attach image.');
+    }
+  };
+
   const handleFileSelected = async (file: File) => {
+    if (isImageFile(file)) {
+      handleImageSelected(file);
+      return;
+    }
+
     setActionError(null);
     try {
       const result = await readTextFileSafely(file);
@@ -137,10 +185,25 @@ export function SubmitPage({
     }
   };
 
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imgItem = items.find((item) => item.type.startsWith('image/'));
+    if (imgItem) {
+      const file = imgItem.getAsFile();
+      if (file) {
+        e.preventDefault();
+        handleImageSelected(file);
+      }
+    }
+  };
+
+  const hasContentOrImage =
+    draft.content.trim().length > 0 || Boolean(pendingImageFile) || Boolean(draft.image_url);
+
   const handleSubmitRequest = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!draft.content.trim()) {
-      setActionError('Content cannot be empty.');
+    if (!hasContentOrImage) {
+      setActionError('Please enter text/code or attach a picture.');
       return;
     }
     if (draft.content.length > MAX_TEXT_LENGTH) {
@@ -158,17 +221,25 @@ export function SubmitPage({
       'Member';
 
     try {
+      let nextDraft = { ...draft };
+      if (pendingImageFile) {
+        const uploaded = await uploadPostImage(pendingImageFile, session.user.id);
+        nextDraft.image_url = uploaded.imageUrl;
+        nextDraft.image_path = uploaded.imagePath;
+      }
+
       if (editingId !== null) {
-        await updatePendingSubmission(editingId, draft);
+        await updatePendingSubmission(editingId, nextDraft);
         setActionSuccess(`Updated pending submission #${editingId}.`);
         setEditingId(null);
       } else {
-        await submitUserRequest(draft, session.user.id, userDisplayName);
+        await submitUserRequest(nextDraft, session.user.id, userDisplayName);
         setActionSuccess(
           'Submitted! The admin has been notified — your post goes live on Home once approved.',
         );
       }
       setDraft(EMPTY_SUBMISSION);
+      clearImage();
       await loadMine(session.user.id);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to submit request.');
@@ -184,11 +255,13 @@ export function SubmitPage({
     session.user.email ||
     'Member';
 
+  const activePreviewImage = imagePreviewUrl || draft.image_url;
+
   return (
     <div className="admin-grid">
       <div className="section-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Share Code &amp; Text</h1>
+          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Share Code, Text &amp; Pictures</h1>
           <div className="muted" style={{ fontSize: 13 }}>
             Signed in as <strong>{userLabel}</strong> · Submissions notify the admin and go live on Home after
             approval
@@ -249,6 +322,7 @@ export function SubmitPage({
       <form
         className={`card composer-card ${isDragging ? 'dragging' : ''}`}
         onSubmit={(e) => void handleSubmitRequest(e)}
+        onPaste={handlePaste}
         onDragEnter={(e) => {
           e.preventDefault();
           dragDepthRef.current += 1;
@@ -274,7 +348,7 @@ export function SubmitPage({
         {isDragging && (
           <div className="drop-overlay">
             <FileUp size={28} />
-            <span>Drop text or code file to load into editor</span>
+            <span>Drop an image, text, or code file here</span>
           </div>
         )}
 
@@ -290,6 +364,7 @@ export function SubmitPage({
                 onClick={() => {
                   setEditingId(null);
                   setDraft(EMPTY_SUBMISSION);
+                  clearImage();
                 }}
               >
                 <X size={12} /> Cancel Edit
@@ -311,6 +386,27 @@ export function SubmitPage({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept={ACCEPTED_IMAGE_MIME_TYPES.join(',')}
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleImageSelected(file);
+                e.target.value = '';
+              }}
+            />
+
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => imageInputRef.current?.click()}
+            >
+              <ImagePlus size={13} />
+              <span>Attach Pic</span>
+            </button>
+
             <input
               ref={fileInputRef}
               type="file"
@@ -354,7 +450,7 @@ export function SubmitPage({
             type="text"
             className="input"
             maxLength={200}
-            placeholder="Title (e.g., Sorting Algorithm in TS, API Schema, Study Notes)"
+            placeholder="Optional title (e.g., Screenshot, Code Snippet, Notes)"
             value={draft.title}
             onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
             aria-label="Submission title"
@@ -374,11 +470,31 @@ export function SubmitPage({
           </select>
         </div>
 
+        {activePreviewImage && (
+          <div className="image-preview-bar">
+            <img src={activePreviewImage} alt="Attached preview" className="image-preview-thumb" />
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>
+                {pendingImageFile ? pendingImageFile.name : 'Attached picture'}
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                {pendingImageFile
+                  ? `${Math.round(pendingImageFile.size / 1024)} KB · ready to upload`
+                  : 'Included with submission'}
+              </div>
+            </div>
+            <button type="button" className="btn btn-sm" onClick={clearImage}>
+              <X size={13} />
+              <span>Remove Pic</span>
+            </button>
+          </div>
+        )}
+
         <div className={editorMode === 'split' ? 'composer-split' : undefined}>
           {editorMode !== 'preview' && (
             <textarea
               className="textarea"
-              placeholder="Paste your code, JSON/CSV data, or text here — or drag & drop a file..."
+              placeholder="Paste code/text, or drop/paste an image screenshot (Ctrl+V)..."
               value={draft.content}
               onChange={(e) => setDraft((prev) => ({ ...prev, content: e.target.value }))}
               onKeyDown={(e) => {
@@ -393,17 +509,22 @@ export function SubmitPage({
 
           {editorMode !== 'write' && (
             <div className="preview-pane" aria-label="Live preview">
+              {activePreviewImage && (
+                <div className="post-image-frame">
+                  <img src={activePreviewImage} alt="Preview" className="post-image-img" />
+                </div>
+              )}
               {draft.content.trim() ? (
                 <MessageBody
                   content={draft.content}
                   format={draft.format}
                   sourceFilename={draft.source_filename}
                 />
-              ) : (
+              ) : !activePreviewImage ? (
                 <div className="muted" style={{ fontSize: 13 }}>
                   Live preview appears here.
                 </div>
-              )}
+              ) : null}
             </div>
           )}
         </div>
@@ -424,7 +545,7 @@ export function SubmitPage({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={submitting || !draft.content.trim() || overLimit}
+              disabled={submitting || !hasContentOrImage || overLimit}
             >
               <Send size={14} />
               <span>
@@ -454,8 +575,7 @@ export function SubmitPage({
         ) : submissions.length === 0 ? (
           <div className="card empty-state">
             <div className="muted" style={{ fontSize: 14 }}>
-              You haven&apos;t submitted any code or text yet. Send one above and watch its approval status update
-              automatically.
+              You haven&apos;t submitted any code, text, or pictures yet.
             </div>
           </div>
         ) : (
@@ -492,7 +612,12 @@ export function SubmitPage({
                           </span>
                         )}
 
-                        <span className="badge">{item.format}</span>
+                        {item.content.trim() && <span className="badge">{item.format}</span>}
+                        {item.image_url && (
+                          <span className="badge">
+                            <ImageIcon size={11} /> Pic
+                          </span>
+                        )}
                         {item.source_filename && (
                           <span className="badge badge-mono">{item.source_filename}</span>
                         )}
@@ -502,12 +627,14 @@ export function SubmitPage({
                       </div>
 
                       <div style={{ fontWeight: 600, fontSize: 15 }}>
-                        {item.title || <span className="muted">(Untitled submission)</span>}
+                        {item.title || (item.image_url ? 'Picture Submission' : <span className="muted">(Untitled submission)</span>)}
                       </div>
-                      <div className="muted" style={{ fontSize: 13, marginTop: 3, wordBreak: 'break-word' }}>
-                        {snippet}
-                        {item.content.length > 140 ? '…' : ''}
-                      </div>
+                      {snippet && (
+                        <div className="muted" style={{ fontSize: 13, marginTop: 3, wordBreak: 'break-word' }}>
+                          {snippet}
+                          {item.content.length > 140 ? '…' : ''}
+                        </div>
+                      )}
                       {item.admin_note && (
                         <div className="alert alert-pin" style={{ marginTop: 8, padding: '8px 11px', fontSize: 12.5 }}>
                           <strong>Admin note:</strong> {item.admin_note}
@@ -541,11 +668,15 @@ export function SubmitPage({
                           className="btn btn-sm"
                           onClick={() => {
                             setEditingId(item.id);
+                            setPendingImageFile(null);
+                            setImagePreviewUrl(item.image_url);
                             setDraft({
                               title: item.title ?? '',
                               content: item.content,
                               format: item.format,
                               source_filename: item.source_filename,
+                              image_url: item.image_url,
+                              image_path: item.image_path,
                             });
                             window.scrollTo({ top: 0, behavior: 'smooth' });
                           }}

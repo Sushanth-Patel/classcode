@@ -24,13 +24,15 @@ create policy "Admins can view own admin record"
   to authenticated
   using ((select auth.uid()) = user_id);
 
--- 2. Messages / shared code & text table
+-- 2. Messages / shared code, text & picture table
 create table if not exists public.messages (
   id bigint generated always as identity primary key,
   title text constraint messages_title_length check (title is null or char_length(title) <= 200),
-  content text not null constraint messages_content_length check (char_length(trim(content)) > 0 and char_length(content) <= 200000),
+  content text not null default '',
   format text not null default 'markdown' constraint messages_format_check check (format in ('markdown', 'plain', 'code')),
   source_filename text constraint messages_filename_length check (source_filename is null or char_length(source_filename) <= 255),
+  image_url text constraint messages_image_url_length check (image_url is null or char_length(image_url) <= 1000),
+  image_path text constraint messages_image_path_length check (image_path is null or char_length(image_path) <= 500),
   is_pinned boolean not null default false,
   status text not null default 'pending' constraint messages_status_check check (status in ('pending', 'approved', 'rejected')),
   is_admin_post boolean not null default false,
@@ -40,7 +42,11 @@ create table if not exists public.messages (
   reviewed_at timestamptz,
   reviewed_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint messages_content_length check (
+    char_length(content) <= 200000
+    and (char_length(trim(content)) > 0 or image_url is not null)
+  )
 );
 
 -- Upgrade path if messages already existed from an earlier version
@@ -50,6 +56,8 @@ alter table public.messages add column if not exists author_name text;
 alter table public.messages add column if not exists admin_note text;
 alter table public.messages add column if not exists reviewed_at timestamptz;
 alter table public.messages add column if not exists reviewed_by uuid references auth.users(id) on delete set null;
+alter table public.messages add column if not exists image_url text;
+alter table public.messages add column if not exists image_path text;
 
 -- Ensure new inserts default to 'pending' and false unless explicitly set by admin
 alter table public.messages alter column status set default 'pending';
@@ -398,6 +406,7 @@ declare
   v_total_unique bigint;
   v_daily jsonb;
   v_monthly jsonb;
+  v_recent jsonb;
 begin
   if not exists (
     select 1 from public.admin_users a
@@ -472,6 +481,19 @@ begin
     ) v on v.month_start = gs.month_start
   ) m;
 
+  select coalesce(jsonb_agg(row_to_json(r) order by r.id desc), '[]'::jsonb)
+  into v_recent
+  from (
+    select
+      id,
+      visit_path,
+      left(visitor_key, 8) as visitor_tag,
+      visited_at
+    from public.page_visits
+    order by id desc
+    limit 15
+  ) r;
+
   return jsonb_build_object(
     'today_visits', v_today_visits,
     'today_unique', v_today_unique,
@@ -480,13 +502,82 @@ begin
     'total_visits', v_total_visits,
     'total_unique', v_total_unique,
     'daily', v_daily,
-    'monthly', v_monthly
+    'monthly', v_monthly,
+    'recent_visits', v_recent
   );
 end;
 $$;
 
 revoke all on function public.get_traffic_stats(int, int) from public, anon;
 grant execute on function public.get_traffic_stats(int, int) to authenticated;
+
+-- 6b. Storage bucket for post images (5 MB limit, PNG/JPEG/WEBP/GIF)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'post-images',
+  'post-images',
+  true,
+  5242880,
+  array['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+)
+on conflict (id) do update
+set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Users can upload post images to own folder" on storage.objects;
+create policy "Users can upload post images to own folder"
+  on storage.objects
+  for insert
+  to authenticated
+  with check (
+    bucket_id = 'post-images'
+    and (storage.foldername(name))[1] = (select auth.jwt()->>'sub')
+  );
+
+drop policy if exists "Users or admin can read own storage metadata" on storage.objects;
+create policy "Users or admin can read own storage metadata"
+  on storage.objects
+  for select
+  to authenticated
+  using (
+    bucket_id = 'post-images'
+    and (
+      (storage.foldername(name))[1] = (select auth.jwt()->>'sub')
+      or exists (
+        select 1 from public.admin_users a
+        where a.user_id = (select auth.uid())
+      )
+    )
+  );
+
+drop policy if exists "Users can update own post images" on storage.objects;
+create policy "Users can update own post images"
+  on storage.objects
+  for update
+  to authenticated
+  using (
+    bucket_id = 'post-images'
+    and (storage.foldername(name))[1] = (select auth.jwt()->>'sub')
+  )
+  with check (
+    bucket_id = 'post-images'
+    and (storage.foldername(name))[1] = (select auth.jwt()->>'sub')
+  );
+
+drop policy if exists "Admin can delete post images" on storage.objects;
+create policy "Admin can delete post images"
+  on storage.objects
+  for delete
+  to authenticated
+  using (
+    bucket_id = 'post-images'
+    and exists (
+      select 1 from public.admin_users a
+      where a.user_id = (select auth.uid())
+    )
+  );
 
 -- 7. Enable Realtime Postgres Changes for public.messages and public.page_visits
 alter table public.messages replica identity full;

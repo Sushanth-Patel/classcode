@@ -7,6 +7,7 @@ import {
   Download,
   FileCode2,
   FileText,
+  Image as ImageIcon,
   Maximize2,
   Pin,
   ShieldCheck,
@@ -25,7 +26,7 @@ interface MessageCardProps {
   nowMs: number;
   isAdmin?: boolean;
   onOpenReader: (message: MessageRow) => void;
-  onDelete?: (id: number) => Promise<void>;
+  onDelete?: (id: number, imagePath?: string | null) => Promise<void>;
 }
 
 const FORMAT_LABELS: Record<MessageFormat, string> = {
@@ -55,10 +56,12 @@ export function MessageCard({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const long = isContentLong(message.content, variant);
+  const hasText = message.content.trim().length > 0;
+  const long = hasText && isContentLong(message.content, variant);
   const isCollapsed = long && !expanded;
 
   const handleCopy = async () => {
+    if (!hasText) return;
     if (await copyTextToClipboard(message.content)) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
@@ -73,7 +76,7 @@ export function MessageCard({
     if (!onDelete) return;
     setDeleting(true);
     try {
-      await onDelete(message.id);
+      await onDelete(message.id, message.image_path);
     } finally {
       setDeleting(false);
       setConfirmingDelete(false);
@@ -120,10 +123,19 @@ export function MessageCard({
               </span>
             )}
 
-            <span className="badge">
-              {message.format === 'code' ? <FileCode2 size={11} /> : <FileText size={11} />}
-              <span>{FORMAT_LABELS[message.format]}</span>
-            </span>
+            {hasText && (
+              <span className="badge">
+                {message.format === 'code' ? <FileCode2 size={11} /> : <FileText size={11} />}
+                <span>{FORMAT_LABELS[message.format]}</span>
+              </span>
+            )}
+
+            {message.image_url && (
+              <span className="badge">
+                <ImageIcon size={11} />
+                <span>Image</span>
+              </span>
+            )}
 
             {message.source_filename && (
               <span className="badge badge-mono" title={`Uploaded from ${message.source_filename}`}>
@@ -141,26 +153,42 @@ export function MessageCard({
         </div>
 
         <div className="card-actions">
-          <button type="button" className="btn btn-sm" onClick={() => void handleCopy()}>
-            {copied ? <Check size={13} /> : <Copy size={13} />}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
-          </button>
+          {hasText && (
+            <>
+              <button type="button" className="btn btn-sm" onClick={() => void handleCopy()}>
+                {copied ? <Check size={13} /> : <Copy size={13} />}
+                <span>{copied ? 'Copied' : 'Copy'}</span>
+              </button>
 
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={handleDownload}
-            title="Download as file"
-          >
-            <Download size={13} />
-            <span>Save</span>
-          </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={handleDownload}
+                title="Download text as file"
+              >
+                <Download size={13} />
+                <span>Save</span>
+              </button>
+            </>
+          )}
+
+          {message.image_url && !hasText && (
+            <a
+              href={message.image_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-sm"
+            >
+              <Download size={13} />
+              <span>Open Pic</span>
+            </a>
+          )}
 
           <button
             type="button"
             className="btn btn-sm btn-ghost"
             onClick={() => onOpenReader(message)}
-            title="Open distraction-free reader"
+            title="Open distraction-free view"
           >
             <Maximize2 size={13} />
           </button>
@@ -168,14 +196,34 @@ export function MessageCard({
       </div>
 
       <div className="card-body">
-        <div className={`collapsible-body ${isCollapsed ? 'collapsed' : ''}`}>
-          <MessageBody
-            content={message.content}
-            format={message.format}
-            sourceFilename={message.source_filename}
-          />
-          {isCollapsed && <div className="collapsible-fade" />}
-        </div>
+        {message.image_url && (
+          <div className="post-image-frame">
+            <button
+              type="button"
+              className="post-image-btn"
+              onClick={() => onOpenReader(message)}
+              title="Click to enlarge image"
+            >
+              <img
+                src={message.image_url}
+                alt={message.title || 'Shared picture'}
+                className="post-image-img"
+                loading="lazy"
+              />
+            </button>
+          </div>
+        )}
+
+        {hasText && (
+          <div className={`collapsible-body ${isCollapsed ? 'collapsed' : ''}`}>
+            <MessageBody
+              content={message.content}
+              format={message.format}
+              sourceFilename={message.source_filename}
+            />
+            {isCollapsed && <div className="collapsible-fade" />}
+          </div>
+        )}
 
         {long && (
           <div className="expand-bar">

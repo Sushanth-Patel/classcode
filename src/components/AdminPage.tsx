@@ -9,6 +9,8 @@ import {
   Edit3,
   Eye,
   FileUp,
+  Image as ImageIcon,
+  ImagePlus,
   KeyRound,
   Pin,
   PinOff,
@@ -21,9 +23,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  ACCEPTED_IMAGE_MIME_TYPES,
   ACCEPTED_TEXT_EXTENSIONS,
+  isImageFile,
   MAX_TEXT_LENGTH,
   readTextFileSafely,
+  validateImageFile,
 } from '../lib/fileUtils';
 import { formatExactTime, formatRelativeTime } from '../lib/formatTime';
 import {
@@ -37,6 +42,7 @@ import {
   supabase,
   toggleMessagePin,
   updateMessage,
+  uploadPostImage,
 } from '../lib/supabase';
 import type {
   MessageDraft,
@@ -53,6 +59,7 @@ import { TrafficMonitor } from './TrafficMonitor';
 interface AdminPageProps {
   session: Session;
   pinnedMessage: MessageRow | null;
+  onlineCount: number;
   onRefreshPublicFeed: () => Promise<void>;
 }
 
@@ -64,12 +71,15 @@ const EMPTY_DRAFT: MessageDraft = {
   content: '',
   format: 'code',
   source_filename: null,
+  image_url: null,
+  image_path: null,
   is_pinned: false,
 };
 
 export function AdminPage({
   session,
   pinnedMessage,
+  onlineCount,
   onRefreshPublicFeed,
 }: AdminPageProps) {
   const [allMessages, setAllMessages] = useState<MessageRow[]>([]);
@@ -82,6 +92,9 @@ export function AdminPage({
   const [loadingTraffic, setLoadingTraffic] = useState(false);
 
   const [draft, setDraft] = useState<MessageDraft>(EMPTY_DRAFT);
+  const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+
   const [editingRow, setEditingRow] = useState<MessageRow | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('write');
   const [isDragging, setIsDragging] = useState(false);
@@ -108,8 +121,17 @@ export function AdminPage({
   const [readerItem, setReaderItem] = useState<MessageRow | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
   const initialAdminLoadRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl && imagePreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(imagePreviewUrl);
+      }
+    };
+  }, [imagePreviewUrl]);
 
   const loadTraffic = useCallback(async () => {
     setLoadingTraffic(true);
@@ -145,7 +167,6 @@ export function AdminPage({
     void Promise.all([loadAdminMessages(), loadTraffic()]);
   }, [loadAdminMessages, loadTraffic]);
 
-  // Automatic live Realtime + periodic sync for Admin Dashboard
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
@@ -161,7 +182,7 @@ export function AdminPage({
             if (row.status === 'pending' && initialAdminLoadRef.current) {
               setLiveAlert(
                 `New approval request from ${row.author_name || 'Member'}: "${
-                  row.title || row.source_filename || row.content.slice(0, 48)
+                  row.title || row.source_filename || (row.image_url ? 'Picture' : row.content.slice(0, 48))
                 }"`,
               );
             }
@@ -182,7 +203,7 @@ export function AdminPage({
       if (document.visibilityState === 'visible') {
         void Promise.all([loadAdminMessages(), loadTraffic()]);
       }
-    }, 20_000);
+    }, 15_000);
 
     return () => {
       window.clearInterval(timer);
@@ -201,6 +222,30 @@ export function AdminPage({
     const timer = window.setTimeout(() => setConfirmDeleteId(null), 4000);
     return () => window.clearTimeout(timer);
   }, [confirmDeleteId]);
+
+  const clearImage = () => {
+    if (imagePreviewUrl && imagePreviewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(imagePreviewUrl);
+    }
+    setPendingImageFile(null);
+    setImagePreviewUrl(null);
+    setDraft((prev) => ({ ...prev, image_url: null, image_path: null }));
+  };
+
+  const handleImageSelected = (file: File) => {
+    setActionError(null);
+    try {
+      validateImageFile(file);
+      if (imagePreviewUrl && imagePreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(imagePreviewUrl);
+      }
+      setPendingImageFile(file);
+      setImagePreviewUrl(URL.createObjectURL(file));
+      setActionSuccess(`Attached picture "${file.name}".`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not attach image.');
+    }
+  };
 
   const handleLoadMore = async () => {
     if (loadingMore || !hasMore || allMessages.length === 0) return;
@@ -221,6 +266,11 @@ export function AdminPage({
   };
 
   const handleFileSelected = async (file: File) => {
+    if (isImageFile(file)) {
+      handleImageSelected(file);
+      return;
+    }
+
     setActionError(null);
     try {
       const result = await readTextFileSafely(file);
@@ -236,9 +286,24 @@ export function AdminPage({
     }
   };
 
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imgItem = items.find((item) => item.type.startsWith('image/'));
+    if (imgItem) {
+      const file = imgItem.getAsFile();
+      if (file) {
+        e.preventDefault();
+        handleImageSelected(file);
+      }
+    }
+  };
+
+  const hasContentOrImage =
+    draft.content.trim().length > 0 || Boolean(pendingImageFile) || Boolean(draft.image_url);
+
   const handleSave = async (opts?: { andApprove?: boolean }) => {
-    if (!draft.content.trim()) {
-      setActionError('Content cannot be empty.');
+    if (!hasContentOrImage) {
+      setActionError('Please enter text/code or attach a picture.');
       return;
     }
     if (draft.content.length > MAX_TEXT_LENGTH) {
@@ -254,11 +319,18 @@ export function AdminPage({
       (session.user.user_metadata?.display_name as string | undefined) || 'Sushanth Patel';
 
     try {
+      let nextDraft = { ...draft };
+      if (pendingImageFile) {
+        const uploaded = await uploadPostImage(pendingImageFile, session.user.id);
+        nextDraft.image_url = uploaded.imageUrl;
+        nextDraft.image_path = uploaded.imagePath;
+      }
+
       if (editingRow) {
-        await updateMessage(editingRow.id, draft);
+        await updateMessage(editingRow.id, nextDraft);
         if (opts?.andApprove) {
           await reviewSubmission(editingRow.id, 'approved', session.user.id, {
-            isPinned: draft.is_pinned,
+            isPinned: nextDraft.is_pinned,
           });
           setActionSuccess(`Edited & approved post #${editingRow.id} live on Home.`);
         } else {
@@ -266,11 +338,12 @@ export function AdminPage({
         }
         setEditingRow(null);
       } else {
-        await publishAdminMessage(draft, session.user.id, adminName);
+        await publishAdminMessage(nextDraft, session.user.id, adminName);
         setActionSuccess('Published live! Visitors see this immediately without redeploying.');
       }
 
       setDraft(EMPTY_DRAFT);
+      clearImage();
       await Promise.all([loadAdminMessages(), onRefreshPublicFeed()]);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to save post.');
@@ -281,11 +354,15 @@ export function AdminPage({
 
   const handleStartEdit = (row: MessageRow) => {
     setEditingRow(row);
+    setPendingImageFile(null);
+    setImagePreviewUrl(row.image_url);
     setDraft({
       title: row.title ?? '',
       content: row.content,
       format: row.format,
       source_filename: row.source_filename,
+      image_url: row.image_url,
+      image_path: row.image_path,
       is_pinned: row.is_pinned,
     });
     setActionError(null);
@@ -302,7 +379,7 @@ export function AdminPage({
       });
       await Promise.all([loadAdminMessages(), onRefreshPublicFeed()]);
       setActionSuccess(
-        `Approved "${row.title || row.source_filename || `#${row.id}`}" — now live on Home!`,
+        `Approved "${row.title || row.source_filename || (row.image_url ? 'Picture' : `#${row.id}`)}" — now live on Home!`,
       );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to approve submission.');
@@ -343,18 +420,19 @@ export function AdminPage({
     }
   };
 
-  const handleDelete = async (id: number) => {
-    setBusyRowId(id);
+  const handleDelete = async (row: MessageRow) => {
+    setBusyRowId(row.id);
     setActionError(null);
     try {
-      await deleteMessage(id);
-      if (editingRow?.id === id) {
+      await deleteMessage(row.id, row.image_path);
+      if (editingRow?.id === row.id) {
         setEditingRow(null);
         setDraft(EMPTY_DRAFT);
+        clearImage();
       }
       setConfirmDeleteId(null);
       await Promise.all([loadAdminMessages(), onRefreshPublicFeed()]);
-      setActionSuccess(`Deleted post #${id}.`);
+      setActionSuccess(`Deleted post #${row.id}.`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to delete post.');
     } finally {
@@ -405,6 +483,7 @@ export function AdminPage({
   const overLimit = charCount > MAX_TEXT_LENGTH;
   const adminDisplay =
     (session.user.user_metadata?.display_name as string | undefined) || 'Sushanth Patel';
+  const activePreviewImage = imagePreviewUrl || draft.image_url;
 
   return (
     <div className="admin-grid">
@@ -415,8 +494,8 @@ export function AdminPage({
             <span>ClassCode Admin Dashboard</span>
           </h1>
           <div className="muted" style={{ fontSize: 13 }}>
-            Signed in as <strong>{adminDisplay}</strong> · Publish live, approve requests, edit any post, and monitor
-            traffic
+            Signed in as <strong>{adminDisplay}</strong> · Publish code, text &amp; pics live, approve requests, and
+            monitor real-time traffic
           </div>
         </div>
 
@@ -436,12 +515,10 @@ export function AdminPage({
 
       {showPasswordForm && (
         <section className="card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <div>
-              <strong style={{ fontSize: 15 }}>Change Admin Password</strong>
-              <div className="muted" style={{ fontSize: 12.5 }}>
-                Enter your current (old) password and your new password to update your admin credentials.
-              </div>
+          <div>
+            <strong style={{ fontSize: 15 }}>Change Admin Password</strong>
+            <div className="muted" style={{ fontSize: 12.5 }}>
+              Enter your current (old) password and your new password to update your admin credentials.
             </div>
           </div>
 
@@ -558,6 +635,7 @@ export function AdminPage({
         stats={trafficStats}
         loading={loadingTraffic}
         pendingCount={pendingQueue.length}
+        onlineCount={onlineCount}
         onRefresh={() => void loadTraffic()}
       />
 
@@ -567,6 +645,7 @@ export function AdminPage({
           e.preventDefault();
           void handleSave();
         }}
+        onPaste={handlePaste}
         onDragEnter={(e) => {
           e.preventDefault();
           dragDepthRef.current += 1;
@@ -592,7 +671,7 @@ export function AdminPage({
         {isDragging && (
           <div className="drop-overlay">
             <FileUp size={28} />
-            <span>Drop text or code file to load into editor</span>
+            <span>Drop an image, text, or code file here</span>
           </div>
         )}
 
@@ -612,6 +691,7 @@ export function AdminPage({
                 onClick={() => {
                   setEditingRow(null);
                   setDraft(EMPTY_DRAFT);
+                  clearImage();
                 }}
               >
                 <X size={12} /> Cancel Edit
@@ -633,6 +713,27 @@ export function AdminPage({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept={ACCEPTED_IMAGE_MIME_TYPES.join(',')}
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleImageSelected(file);
+                e.target.value = '';
+              }}
+            />
+
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => imageInputRef.current?.click()}
+            >
+              <ImagePlus size={13} />
+              <span>Attach Pic</span>
+            </button>
+
             <input
               ref={fileInputRef}
               type="file"
@@ -676,7 +777,7 @@ export function AdminPage({
             type="text"
             className="input"
             maxLength={200}
-            placeholder="Title (e.g., Starter Code, API Spec, Assignment Instructions)"
+            placeholder="Title (e.g., Starter Code, Diagram, Assignment Pic)"
             value={draft.title}
             onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
             aria-label="Post title"
@@ -696,11 +797,31 @@ export function AdminPage({
           </select>
         </div>
 
+        {activePreviewImage && (
+          <div className="image-preview-bar">
+            <img src={activePreviewImage} alt="Attached preview" className="image-preview-thumb" />
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>
+                {pendingImageFile ? pendingImageFile.name : 'Attached picture'}
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                {pendingImageFile
+                  ? `${Math.round(pendingImageFile.size / 1024)} KB · ready to upload`
+                  : 'Included in post'}
+              </div>
+            </div>
+            <button type="button" className="btn btn-sm" onClick={clearImage}>
+              <X size={13} />
+              <span>Remove Pic</span>
+            </button>
+          </div>
+        )}
+
         <div className={editorMode === 'split' ? 'composer-split' : undefined}>
           {editorMode !== 'preview' && (
             <textarea
               className="textarea"
-              placeholder="Write or paste code, data, or text — or drag & drop a file..."
+              placeholder="Write or paste code/text, or drop/paste an image screenshot (Ctrl+V)..."
               value={draft.content}
               onChange={(e) => setDraft((prev) => ({ ...prev, content: e.target.value }))}
               onKeyDown={(e) => {
@@ -715,17 +836,22 @@ export function AdminPage({
 
           {editorMode !== 'write' && (
             <div className="preview-pane" aria-label="Live preview">
+              {activePreviewImage && (
+                <div className="post-image-frame">
+                  <img src={activePreviewImage} alt="Preview" className="post-image-img" />
+                </div>
+              )}
               {draft.content.trim() ? (
                 <MessageBody
                   content={draft.content}
                   format={draft.format}
                   sourceFilename={draft.source_filename}
                 />
-              ) : (
+              ) : !activePreviewImage ? (
                 <div className="muted" style={{ fontSize: 13 }}>
                   Preview renders here.
                 </div>
-              )}
+              ) : null}
             </div>
           )}
         </div>
@@ -760,7 +886,7 @@ export function AdminPage({
               <button
                 type="button"
                 className="btn btn-success"
-                disabled={submitting || !draft.content.trim() || overLimit}
+                disabled={submitting || !hasContentOrImage || overLimit}
                 onClick={() => void handleSave({ andApprove: true })}
               >
                 <CheckCircle2 size={14} />
@@ -771,7 +897,7 @@ export function AdminPage({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={submitting || !draft.content.trim() || overLimit}
+              disabled={submitting || !hasContentOrImage || overLimit}
             >
               <Send size={14} />
               <span>
@@ -831,7 +957,12 @@ export function AdminPage({
                         <span className="badge">
                           <User size={11} /> {row.author_name || 'Member'}
                         </span>
-                        <span className="badge">{row.format}</span>
+                        {row.content.trim() && <span className="badge">{row.format}</span>}
+                        {row.image_url && (
+                          <span className="badge">
+                            <ImageIcon size={11} /> Pic
+                          </span>
+                        )}
                         {row.source_filename && (
                           <span className="badge badge-mono">{row.source_filename}</span>
                         )}
@@ -841,12 +972,24 @@ export function AdminPage({
                       </div>
 
                       <div style={{ fontWeight: 600, fontSize: 15.5 }}>
-                        {row.title || <span className="muted">(Untitled request)</span>}
+                        {row.title || (row.image_url ? 'Picture Submission' : <span className="muted">(Untitled request)</span>)}
                       </div>
-                      <div className="muted" style={{ fontSize: 13, marginTop: 4, wordBreak: 'break-word' }}>
-                        {snippet}
-                        {row.content.length > 180 ? '…' : ''}
-                      </div>
+                      {snippet && (
+                        <div className="muted" style={{ fontSize: 13, marginTop: 4, wordBreak: 'break-word' }}>
+                          {snippet}
+                          {row.content.length > 180 ? '…' : ''}
+                        </div>
+                      )}
+                      {row.image_url && (
+                        <div style={{ marginTop: 8 }}>
+                          <img
+                            src={row.image_url}
+                            alt={row.title || 'Pending picture'}
+                            className="image-preview-thumb"
+                            style={{ width: 96, height: 68 }}
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div className="card-actions">
@@ -1041,7 +1184,12 @@ export function AdminPage({
                           </span>
                         )}
 
-                        <span className="badge">{msg.format}</span>
+                        {msg.content.trim() && <span className="badge">{msg.format}</span>}
+                        {msg.image_url && (
+                          <span className="badge">
+                            <ImageIcon size={11} /> Pic
+                          </span>
+                        )}
                         {msg.source_filename && (
                           <span className="badge badge-mono">{msg.source_filename}</span>
                         )}
@@ -1051,12 +1199,14 @@ export function AdminPage({
                       </div>
 
                       <div style={{ fontWeight: 600, fontSize: 15 }}>
-                        {msg.title || <span className="muted">(Untitled post)</span>}
+                        {msg.title || (msg.image_url ? 'Picture Post' : <span className="muted">(Untitled post)</span>)}
                       </div>
-                      <div className="muted" style={{ fontSize: 13, marginTop: 3, wordBreak: 'break-word' }}>
-                        {snippet}
-                        {msg.content.length > 140 ? '…' : ''}
-                      </div>
+                      {snippet && (
+                        <div className="muted" style={{ fontSize: 13, marginTop: 3, wordBreak: 'break-word' }}>
+                          {snippet}
+                          {msg.content.length > 140 ? '…' : ''}
+                        </div>
+                      )}
                     </div>
 
                     <div className="card-actions">
@@ -1105,7 +1255,6 @@ export function AdminPage({
                     </div>
                   </div>
 
-                  {/* Admin-only small delete icon below post text */}
                   <div className="card-footer-delete">
                     {confirmingDelete ? (
                       <>
@@ -1113,7 +1262,7 @@ export function AdminPage({
                           type="button"
                           className="btn btn-sm btn-danger"
                           disabled={busy}
-                          onClick={() => void handleDelete(msg.id)}
+                          onClick={() => void handleDelete(msg)}
                         >
                           <Trash2 size={13} />
                           <span>{busy ? 'Deleting...' : 'Confirm?'}</span>
