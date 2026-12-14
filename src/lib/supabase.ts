@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getExtension, validateImageFile } from './fileUtils';
 import { containsAbusiveLanguage } from './profanityFilter';
+import { readCookieValue, writeCookieValue } from './chatSession';
 import type {
   ChatEmoji,
   ChatMessageRow,
@@ -513,15 +514,27 @@ export async function deleteMessage(id: number, imagePath?: string | null): Prom
 
 export function getOrCreateVisitorKey(): string {
   const storageKey = 'classcode_visitor_key';
-  const existing = window.localStorage.getItem(storageKey);
+  const fromSession = window.sessionStorage.getItem(storageKey);
+  const fromCookie = readCookieValue(storageKey);
+  const fromLocal = window.localStorage.getItem(storageKey);
+  const existing = fromSession || fromCookie || fromLocal;
+
   if (existing && existing.length >= 8 && existing.length <= 80) {
+    window.sessionStorage.setItem(storageKey, existing);
+    window.localStorage.setItem(storageKey, existing);
+    if (fromCookie !== existing) {
+      writeCookieValue(storageKey, existing, 60 * 60 * 24 * 365);
+    }
     return existing;
   }
+
   const generated =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  window.sessionStorage.setItem(storageKey, generated);
   window.localStorage.setItem(storageKey, generated);
+  writeCookieValue(storageKey, generated, 60 * 60 * 24 * 365);
   return generated;
 }
 
@@ -588,7 +601,9 @@ export async function fetchChatReactions(messageIds: number[]): Promise<ChatReac
   const { data, error } = await supabase
     .from('chat_reactions')
     .select('*')
-    .in('message_id', messageIds);
+    .in('message_id', messageIds)
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true });
 
   if (error) throw error;
   return (data ?? []) as ChatReactionRow[];
@@ -634,32 +649,33 @@ export async function sendChatMessage(
   return data as ChatMessageRow;
 }
 
-export async function toggleChatReaction(
+export async function setChatReaction(
   messageId: number,
   emoji: ChatEmoji,
-  currentlyReacted: boolean,
-): Promise<void> {
+  reactorName: string,
+): Promise<'added' | 'switched' | 'removed'> {
   if (!supabase) throw new Error('Supabase is not configured.');
   const visitorKey = getOrCreateVisitorKey();
+  const cleanName = reactorName.trim();
 
-  if (currentlyReacted) {
-    const { error } = await supabase
-      .from('chat_reactions')
-      .delete()
-      .eq('message_id', messageId)
-      .eq('emoji', emoji)
-      .eq('visitor_key', visitorKey);
-    if (error) throw error;
-  } else {
-    const { error } = await supabase.from('chat_reactions').insert({
-      message_id: messageId,
-      emoji,
-      visitor_key: visitorKey,
-    });
-    if (error && error.code !== '23505') {
-      throw error;
-    }
+  if (cleanName.length < 2 || cleanName.length > 32) {
+    throw new Error('Username must be between 2 and 32 characters.');
   }
+  if (containsAbusiveLanguage(cleanName)) {
+    throw new Error('Abusive or inappropriate words are not allowed in usernames.');
+  }
+
+  const { data, error } = await supabase.rpc('set_chat_reaction', {
+    target_message_id: messageId,
+    target_emoji: emoji,
+    target_visitor_key: visitorKey,
+    target_reactor_name: cleanName,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Could not update reaction.');
+  }
+  return (data as 'added' | 'switched' | 'removed') ?? 'added';
 }
 
 export async function deleteChatMessage(id: number): Promise<void> {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, ArrowRight, ArrowUp, Inbox, MessageCircle, Search, Sparkles, X } from 'lucide-react';
+import { AlertCircle, ArrowUp, Inbox, Search, Sparkles, X } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import type { MessageFormat, MessageRow } from '../types';
 import { MessageCard } from './MessageCard';
@@ -18,7 +18,6 @@ interface VisitorPageProps {
   onDismissArrival: () => void;
   onLoadMore: () => void;
   onDeleteMessage: (id: number, imagePath?: string | null) => Promise<void>;
-  onJoinChat: () => void;
 }
 
 type FormatFilter = 'all' | MessageFormat;
@@ -35,7 +34,6 @@ export function VisitorPage({
   onDismissArrival,
   onLoadMore,
   onDeleteMessage,
-  onJoinChat,
 }: VisitorPageProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('all');
@@ -176,25 +174,6 @@ export function VisitorPage({
           )}
         </>
       )}
-
-      <section className="card join-chat-strip" aria-label="Open Class Chat">
-        <div className="join-chat-strip-left">
-          <span className="join-chat-strip-icon" aria-hidden="true">
-            <MessageCircle size={18} />
-          </span>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>Class Chat</div>
-            <div className="muted" style={{ fontSize: 13 }}>
-              Open discussion room with reactions — enter your name or nickname to join.
-            </div>
-          </div>
-        </div>
-        <button type="button" className="btn btn-primary" onClick={onJoinChat}>
-          <MessageCircle size={14} />
-          <span>Join Chat</span>
-          <ArrowRight size={14} />
-        </button>
-      </section>
 
       {latestArrival && (
         <div className="arrival-toast" role="status">

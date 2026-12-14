@@ -1,24 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
   CheckCheck,
   ChevronDown,
-  Edit2,
   MessageCircle,
   SendHorizontal,
-  ShieldAlert,
   SmilePlus,
   Trash2,
   User,
   X,
 } from 'lucide-react';
-import {
-  formatChatDayLabel,
-  formatClockTime,
-  formatExactTime,
-  getLocalDayKey,
-} from '../lib/formatTime';
+import { formatClockTime, formatExactTime } from '../lib/formatTime';
 import {
   deleteChatMessage,
   fetchChatMessages,
@@ -26,8 +19,8 @@ import {
   getOrCreateVisitorKey,
   isSupabaseConfigured,
   sendChatMessage,
+  setChatReaction,
   supabase,
-  toggleChatReaction,
 } from '../lib/supabase';
 import {
   CHAT_EMOJIS,
@@ -41,7 +34,6 @@ interface ChatPageProps {
   isAdmin: boolean;
   onlineCount: number;
   nickname: string;
-  onOpenNicknameModal: () => void;
   onBackHome: () => void;
 }
 
@@ -64,17 +56,69 @@ function getSenderColor(name: string): string {
   return SENDER_COLORS[Math.abs(hash) % SENDER_COLORS.length];
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function renderTextWithMentions(body: string, participantNames: string[]) {
+  const unique = Array.from(new Set(participantNames.filter((n) => n.trim().length >= 2)));
+  unique.sort((a, b) => b.length - a.length);
+
+  const mentionAlternatives = unique.map((n) => `@${escapeRegExp(n)}`);
+  mentionAlternatives.push('@[A-Za-z0-9_.-]{2,32}');
+  const regex = new RegExp(`(${mentionAlternatives.join('|')})`, 'gi');
+
+  const parts = body.split(regex);
+  return parts.map((part, idx) => {
+    if (part.startsWith('@') && part.length > 1) {
+      return (
+        <span key={idx} className="wa-mention">
+          {part}
+        </span>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+interface ActiveMention {
+  startIndex: number;
+  query: string;
+}
+
+function getActiveMentionAtCursor(text: string, cursorPos: number): ActiveMention | null {
+  const before = text.slice(0, cursorPos);
+  const match = before.match(/(?:^|\s)@([^\n@]{0,24})$/);
+  if (!match) return null;
+  const atOffset = before.lastIndexOf('@');
+  if (atOffset < 0) return null;
+  return {
+    startIndex: atOffset,
+    query: match[1].toLowerCase(),
+  };
+}
+
+interface ReactorEntry {
+  name: string;
+  mine: boolean;
+}
+
+interface EmojiReactionGroup {
+  emoji: ChatEmoji;
+  reactors: ReactorEntry[];
+}
+
 export function ChatPage({
   isAdmin,
   onlineCount,
   nickname,
-  onOpenNicknameModal,
   onBackHome,
 }: ChatPageProps) {
   const [messages, setMessages] = useState<ChatMessageRow[]>([]);
   const [reactions, setReactions] = useState<ChatReactionRow[]>([]);
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
   const [body, setBody] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openPickerForId, setOpenPickerForId] = useState<number | null>(null);
@@ -164,8 +208,12 @@ export function ChatPage({
           if (payload.eventType === 'INSERT') {
             const added = payload.new as ChatReactionRow;
             setReactions((prev) => {
-              if (prev.some((r) => r.id === added.id)) return prev;
-              return [...prev, added];
+              const filtered = prev.filter(
+                (r) =>
+                  !(r.message_id === added.message_id && r.visitor_key === added.visitor_key) &&
+                  r.id !== added.id,
+              );
+              return [...filtered, added];
             });
           } else if (payload.eventType === 'DELETE') {
             const removed = payload.old as Partial<ChatReactionRow>;
@@ -174,6 +222,8 @@ export function ChatPage({
             } else {
               void loadChat({ silent: true });
             }
+          } else {
+            void loadChat({ silent: true });
           }
         },
       )
@@ -215,21 +265,69 @@ export function ChatPage({
     };
   }, [openPickerForId]);
 
-  const reactionsByMessage = useMemo(() => {
-    const map = new Map<number, Map<ChatEmoji, { count: number; mine: boolean }>>();
+  const participantNames = useMemo(() => {
+    const names = new Set<string>();
+    if (nickname.trim()) names.add(nickname.trim());
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const n = messages[i].nickname.trim();
+      if (n) names.add(n);
+    }
     for (const r of reactions) {
-      let msgMap = map.get(r.message_id);
-      if (!msgMap) {
-        msgMap = new Map();
-        map.set(r.message_id, msgMap);
+      const n = r.reactor_name?.trim();
+      if (n) names.add(n);
+    }
+    return Array.from(names);
+  }, [messages, reactions, nickname]);
+
+  const activeMention = useMemo(
+    () => getActiveMentionAtCursor(body, cursorPos),
+    [body, cursorPos],
+  );
+
+  const mentionSuggestions = useMemo(() => {
+    if (!activeMention) return [];
+    return participantNames
+      .filter((n) => n.toLowerCase().includes(activeMention.query))
+      .slice(0, 6);
+  }, [activeMention, participantNames]);
+
+  const reactionSummaryByMessage = useMemo(() => {
+    const sorted = [...reactions].sort((a, b) => {
+      const timeDiff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      if (timeDiff !== 0) return timeDiff;
+      return a.id - b.id;
+    });
+
+    const summary = new Map<
+      number,
+      { myEmoji: ChatEmoji | null; groups: EmojiReactionGroup[] }
+    >();
+
+    for (const r of sorted) {
+      let entry = summary.get(r.message_id);
+      if (!entry) {
+        entry = { myEmoji: null, groups: [] };
+        summary.set(r.message_id, entry);
       }
-      const prev = msgMap.get(r.emoji) ?? { count: 0, mine: false };
-      msgMap.set(r.emoji, {
-        count: prev.count + 1,
-        mine: prev.mine || r.visitor_key === myVisitorKey,
+
+      const isMine = r.visitor_key === myVisitorKey;
+      if (isMine) {
+        entry.myEmoji = r.emoji;
+      }
+
+      let group = entry.groups.find((g) => g.emoji === r.emoji);
+      if (!group) {
+        group = { emoji: r.emoji, reactors: [] };
+        entry.groups.push(group);
+      }
+
+      group.reactors.push({
+        name: r.reactor_name?.trim() || 'Visitor',
+        mine: isMine,
       });
     }
-    return map;
+
+    return summary;
   }, [reactions, myVisitorKey]);
 
   const resizeTextarea = (el: HTMLTextAreaElement | null) => {
@@ -238,18 +336,60 @@ export function ChatPage({
     el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
   };
 
+  const applyMentionSelection = (targetName: string) => {
+    const el = textareaRef.current;
+    const mention = getActiveMentionAtCursor(body, el ? el.selectionStart : cursorPos);
+    const mentionText = `@${targetName} `;
+
+    let nextBody: string;
+    let nextCursor: number;
+
+    if (mention) {
+      const beforeAt = body.slice(0, mention.startIndex);
+      const afterCaret = body.slice(el ? el.selectionStart : cursorPos);
+      nextBody = `${beforeAt}${mentionText}${afterCaret}`;
+      nextCursor = beforeAt.length + mentionText.length;
+    } else {
+      const sep = body.length > 0 && !/\s$/.test(body) ? ' ' : '';
+      nextBody = `${body}${sep}${mentionText}`;
+      nextCursor = nextBody.length;
+    }
+
+    setBody(nextBody);
+    setCursorPos(nextCursor);
+    window.requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(nextCursor, nextCursor);
+        resizeTextarea(textareaRef.current);
+      }
+    });
+  };
+
+  const tagUserInComposer = (targetName: string) => {
+    const mentionText = `@${targetName} `;
+    const sep = body.length > 0 && !/\s$/.test(body) ? ' ' : '';
+    const nextBody = `${body}${sep}${mentionText}`;
+    setBody(nextBody);
+    setCursorPos(nextBody.length);
+    window.requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(nextBody.length, nextBody.length);
+        resizeTextarea(textareaRef.current);
+      }
+    });
+  };
+
   const submitMessage = async () => {
     setError(null);
-    if (!nickname.trim()) {
-      onOpenNicknameModal();
-      return;
-    }
-    if (!body.trim() || sending) return;
+    if (!nickname.trim() || !body.trim() || sending) return;
 
     setSending(true);
     try {
       const inserted = await sendChatMessage(nickname, body);
       setBody('');
+      setCursorPos(0);
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
       }
@@ -262,30 +402,33 @@ export function ChatPage({
     }
   };
 
-  const handleToggleReaction = async (messageId: number, emoji: ChatEmoji) => {
+  const handleSelectReaction = async (messageId: number, emoji: ChatEmoji) => {
     setError(null);
-    const current = reactionsByMessage.get(messageId)?.get(emoji)?.mine ?? false;
+    const currentEmoji = reactionSummaryByMessage.get(messageId)?.myEmoji ?? null;
     setOpenPickerForId(null);
 
-    if (current) {
-      setReactions((prev) =>
-        prev.filter(
-          (r) => !(r.message_id === messageId && r.emoji === emoji && r.visitor_key === myVisitorKey),
-        ),
+    if (!nickname.trim()) return;
+
+    setReactions((prev) => {
+      const withoutMine = prev.filter(
+        (r) => !(r.message_id === messageId && r.visitor_key === myVisitorKey),
       );
-    } else {
+      if (currentEmoji === emoji) {
+        return withoutMine;
+      }
       const optimistic: ChatReactionRow = {
-        id: -Date.now(),
+        id: Date.now(),
         message_id: messageId,
         emoji,
         visitor_key: myVisitorKey,
+        reactor_name: nickname.trim(),
         created_at: new Date().toISOString(),
       };
-      setReactions((prev) => [...prev, optimistic]);
-    }
+      return [...withoutMine, optimistic];
+    });
 
     try {
-      await toggleChatReaction(messageId, emoji, current);
+      await setChatReaction(messageId, emoji, nickname);
       await loadChat({ silent: true });
     } catch (err) {
       await loadChat({ silent: true });
@@ -346,16 +489,15 @@ export function ChatPage({
             </div>
           </div>
 
-          <button
-            type="button"
-            className="wa-nick-btn"
-            onClick={onOpenNicknameModal}
-            title="Change your name or nickname"
-          >
-            <User size={13} />
-            <span className="wa-nick-text">{nickname || 'Set name'}</span>
-            <Edit2 size={11} />
-          </button>
+          {nickname && (
+            <div
+              className="wa-user-badge"
+              title="Signed into chat for this browser session"
+            >
+              <User size={13} />
+              <span className="wa-nick-text">{nickname}</span>
+            </div>
+          )}
         </header>
 
         <div
@@ -367,11 +509,6 @@ export function ChatPage({
             setShowScrollBottom(distanceFromBottom > 140);
           }}
         >
-          <div className="wa-system-pill">
-            <ShieldAlert size={13} style={{ flexShrink: 0 }} />
-            <span>Open class room. Abusive words are strictly blocked.</span>
-          </div>
-
           {loading ? (
             <div className="wa-empty-note">Loading messages...</div>
           ) : messages.length === 0 ? (
@@ -381,146 +518,155 @@ export function ChatPage({
           ) : (
             messages.map((msg, idx) => {
               const prevMsg = idx > 0 ? messages[idx - 1] : null;
-              const dayKey = getLocalDayKey(msg.created_at);
-              const prevDayKey = prevMsg ? getLocalDayKey(prevMsg.created_at) : '';
-              const showDayDivider = dayKey !== prevDayKey;
-
               const isMine = msg.visitor_key === myVisitorKey;
               const isGroupedWithPrev =
                 Boolean(prevMsg) &&
-                !showDayDivider &&
                 prevMsg!.visitor_key === msg.visitor_key &&
                 prevMsg!.nickname === msg.nickname;
 
-              const msgReactions = reactionsByMessage.get(msg.id);
-              const hasReactions =
-                msgReactions !== undefined &&
-                Array.from(msgReactions.values()).some((info) => info.count > 0);
+              const reactionSummary = reactionSummaryByMessage.get(msg.id);
+              const reactionGroups = reactionSummary?.groups ?? [];
+              const myEmoji = reactionSummary?.myEmoji ?? null;
 
               return (
-                <div key={msg.id}>
-                  {showDayDivider && (
-                    <div className="wa-date-divider">
-                      <span>{formatChatDayLabel(msg.created_at)}</span>
-                    </div>
-                  )}
-
-                  <div
-                    className={`wa-row ${isMine ? 'mine' : 'theirs'} ${
-                      isGroupedWithPrev ? 'grouped' : 'first-in-group'
-                    }`}
-                  >
-                    <div className="wa-msg-cluster wa-reaction-anchor">
-                      <div
-                        className={`wa-bubble ${isMine ? 'mine' : 'theirs'} ${
-                          isGroupedWithPrev ? '' : 'has-tail'
-                        }`}
+                <div
+                  key={msg.id}
+                  className={`wa-row ${isMine ? 'mine' : 'theirs'} ${
+                    isGroupedWithPrev ? 'grouped' : 'first-in-group'
+                  }`}
+                >
+                  <div className="wa-msg-cluster wa-reaction-anchor">
+                    <div
+                      className={`wa-bubble ${isMine ? 'mine' : 'theirs'} ${
+                        isGroupedWithPrev ? '' : 'has-tail'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        className="wa-sender-name"
+                        style={{ color: isMine ? '#0f766e' : getSenderColor(msg.nickname) }}
+                        onClick={() => tagUserInComposer(msg.nickname)}
+                        title={`Mention @${msg.nickname}`}
                       >
-                        {!isMine && !isGroupedWithPrev && (
-                          <div
-                            className="wa-sender-name"
-                            style={{ color: getSenderColor(msg.nickname) }}
-                          >
-                            {msg.nickname}
-                          </div>
-                        )}
+                        @{msg.nickname}
+                      </button>
 
-                        <div className="wa-bubble-content">
-                          <span className="wa-text">{msg.body}</span>
-                          <span
-                            className="wa-meta"
-                            title={formatExactTime(msg.created_at)}
-                          >
-                            <span>{formatClockTime(msg.created_at)}</span>
-                            {isMine && (
-                              <CheckCheck
-                                size={14}
-                                className="wa-ticks"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </span>
-                        </div>
-
-                        {hasReactions && (
-                          <div className="wa-reactions">
-                            {CHAT_EMOJIS.map((emoji) => {
-                              const info = msgReactions?.get(emoji);
-                              if (!info || info.count === 0) return null;
-                              return (
-                                <button
-                                  key={emoji}
-                                  type="button"
-                                  className={`wa-reaction-pill ${info.mine ? 'active' : ''}`}
-                                  onClick={() => void handleToggleReaction(msg.id, emoji)}
-                                >
-                                  <span>{emoji}</span>
-                                  <span>{info.count}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
+                      <div className="wa-bubble-content">
+                        <span className="wa-text">
+                          {renderTextWithMentions(msg.body, participantNames)}
+                        </span>
+                        <span
+                          className="wa-meta"
+                          title={formatExactTime(msg.created_at)}
+                        >
+                          <span>{formatClockTime(msg.created_at)}</span>
+                          {isMine && (
+                            <CheckCheck
+                              size={14}
+                              className="wa-ticks"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
                       </div>
 
-                      {openPickerForId === msg.id && (
-                        <div className="wa-reaction-picker" role="menu">
-                          {CHAT_EMOJIS.map((emoji) => (
-                            <button
-                              key={emoji}
-                              type="button"
-                              className="reaction-pick-item"
-                              onClick={() => void handleToggleReaction(msg.id, emoji)}
-                            >
-                              {emoji}
-                            </button>
-                          ))}
+                      {reactionGroups.length > 0 && (
+                        <div className="wa-reactions">
+                          {reactionGroups.map((group) => {
+                            const iReactedWithThis = group.reactors.some((r) => r.mine);
+                            return (
+                              <button
+                                key={group.emoji}
+                                type="button"
+                                className={`wa-reaction-card ${iReactedWithThis ? 'active' : ''}`}
+                                onClick={() => void handleSelectReaction(msg.id, group.emoji)}
+                                title={
+                                  iReactedWithThis
+                                    ? 'Click to remove your reaction'
+                                    : 'Click to react with this emoji'
+                                }
+                              >
+                                <span className="wa-react-emoji">{group.emoji}</span>
+                                {group.reactors.length === 1 ? (
+                                  <span className="wa-react-single">
+                                    {group.reactors[0].name}
+                                  </span>
+                                ) : (
+                                  <ol className="wa-react-list">
+                                    {group.reactors.map((reactor, rIdx) => (
+                                      <li
+                                        key={`${group.emoji}-${rIdx}`}
+                                        className={reactor.mine ? 'mine' : ''}
+                                      >
+                                        {reactor.name}
+                                      </li>
+                                    ))}
+                                  </ol>
+                                )}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
+                    </div>
 
-                      <div className="wa-msg-actions">
-                        <button
-                          type="button"
-                          className="wa-act-btn"
-                          onClick={() =>
-                            setOpenPickerForId((prev) => (prev === msg.id ? null : msg.id))
-                          }
-                          aria-label="React to message"
-                          title="React"
-                        >
-                          <SmilePlus size={15} />
-                        </button>
+                    {openPickerForId === msg.id && (
+                      <div className="wa-reaction-picker" role="menu">
+                        {CHAT_EMOJIS.map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            className={`reaction-pick-item ${myEmoji === emoji ? 'selected' : ''}`}
+                            onClick={() => void handleSelectReaction(msg.id, emoji)}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
-                        {isAdmin &&
-                          (confirmDeleteId === msg.id ? (
-                            <div className="wa-delete-confirm">
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-danger"
-                                onClick={() => void handleDeleteChat(msg.id)}
-                              >
-                                Delete
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                onClick={() => setConfirmDeleteId(null)}
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
+                    <div className="wa-msg-actions">
+                      <button
+                        type="button"
+                        className="wa-act-btn"
+                        onClick={() =>
+                          setOpenPickerForId((prev) => (prev === msg.id ? null : msg.id))
+                        }
+                        aria-label="React to message"
+                        title="React (one per person)"
+                      >
+                        <SmilePlus size={15} />
+                      </button>
+
+                      {isAdmin &&
+                        (confirmDeleteId === msg.id ? (
+                          <div className="wa-delete-confirm">
                             <button
                               type="button"
-                              className="wa-act-btn danger"
-                              onClick={() => setConfirmDeleteId(msg.id)}
-                              aria-label="Delete chat message"
-                              title="Delete message (Admin)"
+                              className="btn btn-sm btn-danger"
+                              onClick={() => void handleDeleteChat(msg.id)}
                             >
-                              <Trash2 size={14} />
+                              Delete
                             </button>
-                          ))}
-                      </div>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="wa-act-btn danger"
+                            onClick={() => setConfirmDeleteId(msg.id)}
+                            aria-label="Delete chat message"
+                            title="Delete message (Admin)"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        ))}
                     </div>
                   </div>
                 </div>
@@ -559,58 +705,64 @@ export function ChatPage({
             </div>
           )}
 
-          {!nickname.trim() ? (
-            <div className="wa-need-name">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={onOpenNicknameModal}
-              >
-                <User size={14} />
-                <span>Enter Name or Nickname to Chat</span>
-              </button>
+          {mentionSuggestions.length > 0 && (
+            <div className="wa-mention-bar" role="listbox" aria-label="Mention user">
+              {mentionSuggestions.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  className="wa-mention-option"
+                  onClick={() => applyMentionSelection(name)}
+                >
+                  @{name}
+                </button>
+              ))}
             </div>
-          ) : (
-            <form
-              className="wa-compose-row"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submitMessage();
-              }}
-            >
-              <div className="wa-input-pill">
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  className="wa-textarea"
-                  maxLength={1000}
-                  placeholder={`Message as ${nickname}...`}
-                  value={body}
-                  onChange={(e) => {
-                    setBody(e.target.value);
-                    resizeTextarea(e.currentTarget);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void submitMessage();
-                    }
-                  }}
-                  aria-label="Type a message"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="wa-send-btn"
-                disabled={sending || !body.trim()}
-                aria-label="Send message"
-                title="Send"
-              >
-                <SendHorizontal size={18} />
-              </button>
-            </form>
           )}
+
+          <form
+            className="wa-compose-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitMessage();
+            }}
+          >
+            <div className="wa-input-pill">
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                className="wa-textarea"
+                maxLength={1000}
+                disabled={!nickname.trim()}
+                placeholder={`Message as @${nickname || 'Visitor'} (type @ to tag)...`}
+                value={body}
+                onChange={(e) => {
+                  setBody(e.target.value);
+                  setCursorPos(e.target.selectionStart ?? e.target.value.length);
+                  resizeTextarea(e.currentTarget);
+                }}
+                onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? body.length)}
+                onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? body.length)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void submitMessage();
+                  }
+                }}
+                aria-label="Type a message"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="wa-send-btn"
+              disabled={sending || !body.trim() || !nickname.trim()}
+              aria-label="Send message"
+              title="Send"
+            >
+              <SendHorizontal size={18} />
+            </button>
+          </form>
         </footer>
       </div>
     </div>

@@ -714,12 +714,42 @@ create table if not exists public.chat_reactions (
   message_id bigint not null references public.chat_messages(id) on delete cascade,
   emoji text not null constraint chat_reactions_emoji_check check (emoji in ('👍', '❤️', '🔥', '👏', '😂', '💡')),
   visitor_key text not null constraint chat_reactions_visitor_len check (char_length(visitor_key) between 8 and 80),
+  reactor_name text not null constraint chat_reactions_reactor_len check (char_length(trim(reactor_name)) between 2 and 32),
   created_at timestamptz not null default now(),
-  constraint chat_reactions_unique unique (message_id, emoji, visitor_key)
+  constraint chat_reactions_one_per_visitor unique (message_id, visitor_key)
 );
 
 create index if not exists chat_reactions_message_id_idx
   on public.chat_reactions (message_id);
+
+create index if not exists chat_reactions_order_idx
+  on public.chat_reactions (message_id, created_at asc, id asc);
+
+create or replace function public.enforce_chat_reaction_moderation()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $trg$
+begin
+  new.reactor_name := trim(new.reactor_name);
+  if char_length(new.reactor_name) < 2 or char_length(new.reactor_name) > 32 then
+    raise exception 'Reaction name must be between 2 and 32 characters.'
+      using errcode = '22023';
+  end if;
+  if public.contains_abusive_language(new.reactor_name) then
+    raise exception 'Abusive or inappropriate words are not allowed in reaction names.'
+      using errcode = '22023';
+  end if;
+  return new;
+end;
+$trg$;
+
+drop trigger if exists check_chat_reactions_moderation on public.chat_reactions;
+create trigger check_chat_reactions_moderation
+  before insert or update on public.chat_reactions
+  for each row
+  execute function public.enforce_chat_reaction_moderation();
 
 grant select, insert, delete on table public.chat_reactions to anon, authenticated;
 grant usage, select on sequence public.chat_reactions_id_seq to anon, authenticated;
@@ -741,6 +771,7 @@ create policy "Anyone can add chat reactions"
   with check (
     emoji in ('👍', '❤️', '🔥', '👏', '😂', '💡')
     and char_length(visitor_key) between 8 and 80
+    and char_length(trim(reactor_name)) between 2 and 32
   );
 
 drop policy if exists "Anyone can remove own chat reactions" on public.chat_reactions;
@@ -751,6 +782,56 @@ create policy "Anyone can remove own chat reactions"
   using (
     char_length(visitor_key) between 8 and 80
   );
+
+create or replace function public.set_chat_reaction(
+  target_message_id bigint,
+  target_emoji text,
+  target_visitor_key text,
+  target_reactor_name text
+)
+returns text
+language plpgsql
+security invoker
+set search_path = ''
+as $fn$
+declare
+  v_existing_emoji text;
+  v_clean_name text := trim(coalesce(target_reactor_name, ''));
+begin
+  if target_emoji not in ('👍', '❤️', '🔥', '👏', '😂', '💡') then
+    raise exception 'Invalid emoji reaction.' using errcode = '22023';
+  end if;
+  if char_length(coalesce(target_visitor_key, '')) < 8 or char_length(target_visitor_key) > 80 then
+    raise exception 'Invalid visitor key.' using errcode = '22023';
+  end if;
+  if char_length(v_clean_name) < 2 or char_length(v_clean_name) > 32 then
+    raise exception 'Username must be between 2 and 32 characters.' using errcode = '22023';
+  end if;
+  if public.contains_abusive_language(v_clean_name) then
+    raise exception 'Abusive or inappropriate words are not allowed.' using errcode = '22023';
+  end if;
+
+  select emoji into v_existing_emoji
+  from public.chat_reactions
+  where message_id = target_message_id
+    and visitor_key = target_visitor_key;
+
+  delete from public.chat_reactions
+  where message_id = target_message_id
+    and visitor_key = target_visitor_key;
+
+  if v_existing_emoji is not null and v_existing_emoji = target_emoji then
+    return 'removed';
+  end if;
+
+  insert into public.chat_reactions (message_id, emoji, visitor_key, reactor_name)
+  values (target_message_id, target_emoji, target_visitor_key, v_clean_name);
+
+  return case when v_existing_emoji is null then 'added' else 'switched' end;
+end;
+$fn$;
+
+grant execute on function public.set_chat_reaction(bigint, text, text, text) to anon, authenticated;
 
 alter table public.chat_messages replica identity full;
 alter table public.chat_reactions replica identity full;

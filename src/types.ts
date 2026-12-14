@@ -72,5 +72,6 @@ export interface ChatReactionRow {
   message_id: number;
   emoji: ChatEmoji;
   visitor_key: string;
+  reactor_name: string;
   created_at: string;
 }

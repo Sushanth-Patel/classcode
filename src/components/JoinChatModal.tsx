@@ -1,38 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, MessageCircle, ShieldAlert, User, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, MessageCircle, User, X } from 'lucide-react';
 import { containsAbusiveLanguage } from '../lib/profanityFilter';
-
-export const CHAT_NICKNAME_STORAGE_KEY = 'classcode_chat_nickname';
 
 interface JoinChatModalProps {
   open: boolean;
-  initialNickname?: string;
-  isSwitchingNickname?: boolean;
   onClose: () => void;
   onConfirm: (nickname: string) => void;
 }
 
 export function JoinChatModal({
   open,
-  initialNickname = '',
-  isSwitchingNickname = false,
   onClose,
   onConfirm,
 }: JoinChatModalProps) {
-  const [draft, setDraft] = useState(initialNickname);
+  const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setDraft(initialNickname);
+    setDraft('');
     setError(null);
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
-      inputRef.current?.select();
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [open, initialNickname]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -80,10 +73,10 @@ export function JoinChatModal({
             </span>
             <div>
               <h2 id="join-chat-modal-title" className="message-title" style={{ fontSize: 17 }}>
-                {isSwitchingNickname ? 'Change Name or Nickname' : 'Join Class Chat'}
+                Join Class Chat
               </h2>
               <div className="muted" style={{ fontSize: 12.5 }}>
-                Enter your name or nickname to open the chat room
+                Enter your name or nickname once for this session
               </div>
             </div>
           </div>
@@ -98,7 +91,11 @@ export function JoinChatModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <form
+          onSubmit={handleSubmit}
+          className="modal-body"
+          style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+        >
           {error && (
             <div className="alert alert-error" role="alert" style={{ padding: '10px 12px', fontSize: 13 }}>
               <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
@@ -126,17 +123,12 @@ export function JoinChatModal({
             </div>
           </div>
 
-          <div className="chat-rule-note">
-            <ShieldAlert size={14} style={{ flexShrink: 0 }} />
-            <span>Respectful space — abusive words are strictly blocked.</span>
-          </div>
-
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
             <button type="button" className="btn" onClick={onClose}>
               Cancel
             </button>
             <button type="submit" className="btn btn-primary">
-              <span>{isSwitchingNickname ? 'Save Name' : 'Enter Chat'}</span>
+              <span>Enter Chat</span>
               <ArrowRight size={14} />
             </button>
           </div>

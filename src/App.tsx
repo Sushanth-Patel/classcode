@@ -4,9 +4,10 @@ import { Send, ShieldAlert } from 'lucide-react';
 import { AuthView } from './components/AuthView';
 import { CodeSymbolsBg } from './components/CodeSymbolsBg';
 import { Header, type AppRoute } from './components/Header';
-import { CHAT_NICKNAME_STORAGE_KEY, JoinChatModal } from './components/JoinChatModal';
+import { JoinChatModal } from './components/JoinChatModal';
 import { VisitorPage } from './components/VisitorPage';
 import { useMessages } from './hooks/useMessages';
+import { getRememberedChatUser, saveRememberedChatUser } from './lib/chatSession';
 import {
   checkIsAdmin,
   deleteMessage,
@@ -56,10 +57,7 @@ export function App() {
   const [authReady, setAuthReady] = useState<boolean>(!isSupabaseConfigured);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [onlineCount, setOnlineCount] = useState<number>(0);
-  const [chatNickname, setChatNickname] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    return window.localStorage.getItem(CHAT_NICKNAME_STORAGE_KEY) ?? '';
-  });
+  const [chatNickname, setChatNickname] = useState<string>(() => getRememberedChatUser());
   const [joinModalOpen, setJoinModalOpen] = useState<boolean>(false);
 
   const {
@@ -211,13 +209,19 @@ export function App() {
     await refresh({ silent: true });
   };
 
-  const openJoinChatModal = () => {
+  const openJoinChat = () => {
+    const remembered = chatNickname.trim() || getRememberedChatUser();
+    if (remembered) {
+      if (remembered !== chatNickname) setChatNickname(remembered);
+      navigate('chat');
+      return;
+    }
     setJoinModalOpen(true);
   };
 
   const handleConfirmChatNickname = (nextNickname: string) => {
-    setChatNickname(nextNickname);
-    window.localStorage.setItem(CHAT_NICKNAME_STORAGE_KEY, nextNickname);
+    const saved = saveRememberedChatUser(nextNickname);
+    setChatNickname(saved);
     setJoinModalOpen(false);
     if (route !== 'chat') {
       navigate('chat');
@@ -231,7 +235,8 @@ export function App() {
     }
   };
 
-  const isChatModalOpen = joinModalOpen || (route === 'chat' && !chatNickname.trim());
+  const isChatModalOpen =
+    !chatNickname.trim() && (joinModalOpen || route === 'chat');
 
   return (
     <div className={`app-shell ${route === 'chat' ? 'chat-route' : ''}`}>
@@ -240,7 +245,7 @@ export function App() {
         <Header
           route={route}
           onNavigate={navigate}
-          onOpenJoinChat={openJoinChatModal}
+          onOpenJoinChat={openJoinChat}
           isAuthenticated={Boolean(session)}
           isAdmin={isAdmin}
           onSignOut={() => void handleSignOut()}
@@ -261,7 +266,6 @@ export function App() {
             isAdmin={isAdmin}
             onlineCount={onlineCount}
             nickname={chatNickname}
-            onOpenNicknameModal={openJoinChatModal}
             onBackHome={() => navigate('visitor')}
           />
         </Suspense>
@@ -280,7 +284,6 @@ export function App() {
               onDismissArrival={dismissLatestArrival}
               onLoadMore={() => void loadMore()}
               onDeleteMessage={handleAdminDeleteFromHome}
-              onJoinChat={openJoinChatModal}
             />
           )}
 
@@ -371,8 +374,6 @@ export function App() {
 
       <JoinChatModal
         open={isChatModalOpen}
-        initialNickname={chatNickname}
-        isSwitchingNickname={route === 'chat' && Boolean(chatNickname.trim())}
         onClose={handleCloseJoinModal}
         onConfirm={handleConfirmChatNickname}
       />
