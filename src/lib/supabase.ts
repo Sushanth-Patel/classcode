@@ -1,6 +1,14 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getExtension, validateImageFile } from './fileUtils';
-import type { MessageDraft, MessageRow, TrafficStats } from '../types';
+import { containsAbusiveLanguage } from './profanityFilter';
+import type {
+  ChatEmoji,
+  ChatMessageRow,
+  ChatReactionRow,
+  MessageDraft,
+  MessageRow,
+  TrafficStats,
+} from '../types';
 
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL ?? '').trim();
 const supabaseKey = (
@@ -517,19 +525,15 @@ export function getOrCreateVisitorKey(): string {
   return generated;
 }
 
-let lastVisitKey = '';
-let lastVisitTimestamp = 0;
-
 export async function recordPageVisit(visitPath: string): Promise<void> {
   if (!supabase || typeof window === 'undefined') return;
   const cleanPath = visitPath.slice(0, 120) || '/';
-  const now = Date.now();
-  // Deduplicate React StrictMode double-effects within 2.5s while counting genuine visits/reloads
-  if (lastVisitKey === cleanPath && now - lastVisitTimestamp < 2500) {
+  // Count at most one visit per browser tab session so intra-app route switches do not inflate counts
+  const sessionKey = 'classcode_session_visited';
+  if (window.sessionStorage.getItem(sessionKey)) {
     return;
   }
-  lastVisitKey = cleanPath;
-  lastVisitTimestamp = now;
+  window.sessionStorage.setItem(sessionKey, '1');
 
   try {
     const visitorKey = getOrCreateVisitorKey();
@@ -556,7 +560,6 @@ export async function fetchTrafficStats(
       total_unique: 0,
       daily: [],
       monthly: [],
-      recent_visits: [],
     };
   }
 
@@ -566,4 +569,101 @@ export async function fetchTrafficStats(
   });
   if (error) throw error;
   return data as TrafficStats;
+}
+
+export async function fetchChatMessages(limit = 60): Promise<ChatMessageRow[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('chat_messages')
+    .select('*')
+    .order('id', { ascending: false })
+    .limit(limit);
+
+  if (error) throw error;
+  return ((data ?? []) as ChatMessageRow[]).reverse();
+}
+
+export async function fetchChatReactions(messageIds: number[]): Promise<ChatReactionRow[]> {
+  if (!supabase || messageIds.length === 0) return [];
+  const { data, error } = await supabase
+    .from('chat_reactions')
+    .select('*')
+    .in('message_id', messageIds);
+
+  if (error) throw error;
+  return (data ?? []) as ChatReactionRow[];
+}
+
+export async function sendChatMessage(
+  nickname: string,
+  body: string,
+): Promise<ChatMessageRow> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+
+  const cleanNick = nickname.trim();
+  const cleanBody = body.trim();
+
+  if (cleanNick.length < 2 || cleanNick.length > 32) {
+    throw new Error('Nickname must be between 2 and 32 characters.');
+  }
+  if (!cleanBody || cleanBody.length > 1000) {
+    throw new Error('Chat message must be between 1 and 1,000 characters.');
+  }
+  if (containsAbusiveLanguage(cleanNick)) {
+    throw new Error('Abusive or inappropriate words are not allowed in nicknames.');
+  }
+  if (containsAbusiveLanguage(cleanBody)) {
+    throw new Error('Please keep the chat respectful — abusive words are strictly blocked.');
+  }
+
+  const visitorKey = getOrCreateVisitorKey();
+  const { data, error } = await supabase
+    .from('chat_messages')
+    .insert({
+      nickname: cleanNick,
+      body: cleanBody,
+      visitor_key: visitorKey,
+    })
+    .select('*')
+    .single();
+
+  if (error) {
+    throw new Error(error.message || 'Unable to send chat message.');
+  }
+
+  return data as ChatMessageRow;
+}
+
+export async function toggleChatReaction(
+  messageId: number,
+  emoji: ChatEmoji,
+  currentlyReacted: boolean,
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const visitorKey = getOrCreateVisitorKey();
+
+  if (currentlyReacted) {
+    const { error } = await supabase
+      .from('chat_reactions')
+      .delete()
+      .eq('message_id', messageId)
+      .eq('emoji', emoji)
+      .eq('visitor_key', visitorKey);
+    if (error) throw error;
+  } else {
+    const { error } = await supabase.from('chat_reactions').insert({
+      message_id: messageId,
+      emoji,
+      visitor_key: visitorKey,
+    });
+    if (error && error.code !== '23505') {
+      throw error;
+    }
+  }
+}
+
+export async function deleteChatMessage(id: number): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase.from('chat_messages').delete().eq('id', id);
+  if (error) throw error;
 }

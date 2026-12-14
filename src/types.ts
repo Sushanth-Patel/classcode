@@ -45,13 +45,6 @@ export interface MonthlyTrafficPoint {
   unique_visitors: number;
 }
 
-export interface RecentVisit {
-  id: number;
-  visit_path: string;
-  visitor_tag: string;
-  visited_at: string;
-}
-
 export interface TrafficStats {
   today_visits: number;
   today_unique: number;
@@ -61,5 +54,23 @@ export interface TrafficStats {
   total_unique: number;
   daily: DailyTrafficPoint[];
   monthly: MonthlyTrafficPoint[];
-  recent_visits: RecentVisit[];
+}
+
+export const CHAT_EMOJIS = ['👍', '❤️', '🔥', '👏', '😂', '💡'] as const;
+export type ChatEmoji = (typeof CHAT_EMOJIS)[number];
+
+export interface ChatMessageRow {
+  id: number;
+  nickname: string;
+  body: string;
+  visitor_key: string;
+  created_at: string;
+}
+
+export interface ChatReactionRow {
+  id: number;
+  message_id: number;
+  emoji: ChatEmoji;
+  visitor_key: string;
+  created_at: string;
 }

@@ -600,3 +600,175 @@ begin
   end if;
 end
 $$;
+
+-- 8. Anonymous Chat + Emoji Reactions + Strong Profanity Moderation
+create or replace function public.contains_abusive_language(input_text text)
+returns boolean
+language plpgsql
+immutable
+set search_path = ''
+as $fn$
+declare
+  v_clean text;
+  v_leet text;
+  v_compact text;
+begin
+  if input_text is null then
+    return false;
+  end if;
+
+  v_clean := lower(regexp_replace(input_text, E'[\u200B-\u200D\uFEFF]', '', 'g'));
+  v_leet := translate(v_clean, '013457@$!', 'oieastasi');
+
+  if v_leet ~* '\y(f+[\W_]*[u*]+[\W_]*c+[\W_]*k+|s+[\W_]*h+[\W_]*[i*]+[\W_]*t+|b+[\W_]*[i*]+[\W_]*t+[\W_]*c+[\W_]*h+|c+[\W_]*[u*]+[\W_]*n+[\W_]*t+|a+[\W_]*s+[\W_]*s+[\W_]*h+[\W_]*o+[\W_]*l+[\W_]*e+|a+[\W_]*s+[\W_]*s+|d+[\W_]*i+[\W_]*c+[\W_]*k+|c+[\W_]*o+[\W_]*c+[\W_]*k+|p+[\W_]*u+[\W_]*s+[\W_]*s+[\W_]*y+|w+[\W_]*h+[\W_]*o+[\W_]*r+[\W_]*e+|s+[\W_]*l+[\W_]*u+[\W_]*t+|b+[\W_]*a+[\W_]*s+[\W_]*t+[\W_]*a+[\W_]*r+[\W_]*d+|f+[\W_]*a+[\W_]*g+(g+[\W_]*o+[\W_]*t+)?|n+[\W_]*i+[\W_]*g+(g+[\W_]*[ea]+)+|r+[\W_]*e+[\W_]*t+[\W_]*a+[\W_]*r+[\W_]*d+|w+[\W_]*a+[\W_]*n+[\W_]*k+[\W_]*e+[\W_]*r+|t+[\W_]*w+[\W_]*a+[\W_]*t+|m+[\W_]*o+[\W_]*t+[\W_]*h+[\W_]*e+[\W_]*r+[\W_]*f+[\W_]*[u*]+[\W_]*c+[\W_]*k+|c+[\W_]*h+[\W_]*u+[\W_]*t+[\W_]*i+[\W_]*y+[\W_]*a+|m+[\W_]*a+[\W_]*d+[\W_]*a+[\W_]*r+[\W_]*c+[\W_]*h+[\W_]*o+[\W_]*d+|b+[\W_]*h+[\W_]*e+[\W_]*n+[\W_]*c+[\W_]*h+[\W_]*o+[\W_]*d+|b+[\W_]*e+[\W_]*h+[\W_]*e+[\W_]*n+[\W_]*c+[\W_]*h+[\W_]*o+[\W_]*d+|b+[\W_]*h+[\W_]*o+[\W_]*s+[\W_]*d+[\W_]*i+[\W_]*k+[\W_]*e+|g+[\W_]*a+[\W_]*n+[\W_]*d+[\W_]*u+|h+[\W_]*a+[\W_]*r+[\W_]*a+[\W_]*m+[\W_]*i+|k+[\W_]*a+[\W_]*m+[\W_]*i+[\W_]*n+[\W_]*a+|r+[\W_]*a+[\W_]*n+[\W_]*d+[\W_]*i+|l+[\W_]*a+[\W_]*[uv]+[\W_]*d+[\W_]*a+)\y' then
+    return true;
+  end if;
+
+  v_compact := regexp_replace(v_leet, '[^a-z]', '', 'g');
+  v_compact := regexp_replace(v_compact, '(.)\1{2,}', '\1', 'g');
+
+  if v_compact ~* '(fuck|bitch|asshole|motherfucker|dickhead|shithead|bullshit|dumbass|jackass|faggot|nigger|madarchod|bhenchod|behenchod|chutiya|bhosdike)' then
+    return true;
+  end if;
+
+  return false;
+end;
+$fn$;
+
+grant execute on function public.contains_abusive_language(text) to anon, authenticated;
+
+create table if not exists public.chat_messages (
+  id bigint generated always as identity primary key,
+  nickname text not null constraint chat_messages_nickname_len check (char_length(trim(nickname)) between 2 and 32),
+  body text not null constraint chat_messages_body_len check (char_length(trim(body)) between 1 and 1000),
+  visitor_key text not null constraint chat_messages_visitor_len check (char_length(visitor_key) between 8 and 80),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists chat_messages_id_desc_idx
+  on public.chat_messages (id desc);
+
+create or replace function public.enforce_chat_moderation()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $trg$
+begin
+  new.nickname := trim(new.nickname);
+  new.body := trim(new.body);
+
+  if public.contains_abusive_language(new.nickname) or public.contains_abusive_language(new.body) then
+    raise exception 'Abusive or inappropriate words are not allowed in ClassCode chat.'
+      using errcode = '22023';
+  end if;
+
+  return new;
+end;
+$trg$;
+
+drop trigger if exists check_chat_messages_moderation on public.chat_messages;
+create trigger check_chat_messages_moderation
+  before insert or update on public.chat_messages
+  for each row
+  execute function public.enforce_chat_moderation();
+
+grant select, insert on table public.chat_messages to anon, authenticated;
+grant delete on table public.chat_messages to authenticated;
+grant usage, select on sequence public.chat_messages_id_seq to anon, authenticated;
+
+alter table public.chat_messages enable row level security;
+
+drop policy if exists "Anyone can read chat messages" on public.chat_messages;
+create policy "Anyone can read chat messages"
+  on public.chat_messages
+  for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Anyone can post respectful chat messages" on public.chat_messages;
+create policy "Anyone can post respectful chat messages"
+  on public.chat_messages
+  for insert
+  to anon, authenticated
+  with check (
+    char_length(trim(nickname)) between 2 and 32
+    and char_length(trim(body)) between 1 and 1000
+    and char_length(visitor_key) between 8 and 80
+  );
+
+drop policy if exists "Only admin can delete chat messages" on public.chat_messages;
+create policy "Only admin can delete chat messages"
+  on public.chat_messages
+  for delete
+  to authenticated
+  using (
+    exists (
+      select 1 from public.admin_users a
+      where a.user_id = (select auth.uid())
+    )
+  );
+
+create table if not exists public.chat_reactions (
+  id bigint generated always as identity primary key,
+  message_id bigint not null references public.chat_messages(id) on delete cascade,
+  emoji text not null constraint chat_reactions_emoji_check check (emoji in ('👍', '❤️', '🔥', '👏', '😂', '💡')),
+  visitor_key text not null constraint chat_reactions_visitor_len check (char_length(visitor_key) between 8 and 80),
+  created_at timestamptz not null default now(),
+  constraint chat_reactions_unique unique (message_id, emoji, visitor_key)
+);
+
+create index if not exists chat_reactions_message_id_idx
+  on public.chat_reactions (message_id);
+
+grant select, insert, delete on table public.chat_reactions to anon, authenticated;
+grant usage, select on sequence public.chat_reactions_id_seq to anon, authenticated;
+
+alter table public.chat_reactions enable row level security;
+
+drop policy if exists "Anyone can read chat reactions" on public.chat_reactions;
+create policy "Anyone can read chat reactions"
+  on public.chat_reactions
+  for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Anyone can add chat reactions" on public.chat_reactions;
+create policy "Anyone can add chat reactions"
+  on public.chat_reactions
+  for insert
+  to anon, authenticated
+  with check (
+    emoji in ('👍', '❤️', '🔥', '👏', '😂', '💡')
+    and char_length(visitor_key) between 8 and 80
+  );
+
+drop policy if exists "Anyone can remove own chat reactions" on public.chat_reactions;
+create policy "Anyone can remove own chat reactions"
+  on public.chat_reactions
+  for delete
+  to anon, authenticated
+  using (
+    char_length(visitor_key) between 8 and 80
+  );
+
+alter table public.chat_messages replica identity full;
+alter table public.chat_reactions replica identity full;
+
+do $pub$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'chat_messages'
+  ) then
+    alter publication supabase_realtime add table public.chat_messages;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'chat_reactions'
+  ) then
+    alter publication supabase_realtime add table public.chat_reactions;
+  end if;
+end
+$pub$;

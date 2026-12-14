@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ArrowUp, Inbox, Search, Sparkles, X } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import type { MessageFormat, MessageRow } from '../types';
+import { ChatSection } from './ChatSection';
 import { MessageCard } from './MessageCard';
 import { ReaderModal } from './ReaderModal';
 import { SetupNotice } from './SetupNotice';
@@ -174,6 +175,8 @@ export function VisitorPage({
           )}
         </>
       )}
+
+      <ChatSection isAdmin={isAdmin} />
 
       {latestArrival && (
         <div className="arrival-toast" role="status">

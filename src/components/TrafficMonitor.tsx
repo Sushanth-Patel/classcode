@@ -8,7 +8,6 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
-import { formatExactTime, formatRelativeTime } from '../lib/formatTime';
 import type { TrafficStats } from '../types';
 
 interface TrafficMonitorProps {
@@ -256,25 +255,6 @@ export function TrafficMonitor({
                 </div>
               );
             })}
-          </div>
-        )}
-
-        {stats && stats.recent_visits && stats.recent_visits.length > 0 && (
-          <div className="visit-stream" aria-label="Recent live visits">
-            <div style={{ fontSize: 12, fontWeight: 600 }} className="muted">
-              Latest Recorded Page Visits (Live Stream)
-            </div>
-            {stats.recent_visits.slice(0, 6).map((v) => (
-              <div key={v.id} className="visit-stream-row">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className="badge badge-mono">{v.visit_path}</span>
-                  <span className="muted mono">visitor:{v.visitor_tag}</span>
-                </div>
-                <span className="timestamp" title={formatExactTime(v.visited_at)}>
-                  {formatRelativeTime(v.visited_at)}
-                </span>
-              </div>
-            ))}
           </div>
         )}
       </div>

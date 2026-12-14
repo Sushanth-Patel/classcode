@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Send, ShieldAlert } from 'lucide-react';
 import { AuthView } from './components/AuthView';
+import { CodeSymbolsBg } from './components/CodeSymbolsBg';
 import { Header, type AppRoute } from './components/Header';
 import { VisitorPage } from './components/VisitorPage';
 import { useMessages } from './hooks/useMessages';
@@ -194,6 +195,7 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <CodeSymbolsBg />
       <Header
         route={route}
         onNavigate={navigate}
