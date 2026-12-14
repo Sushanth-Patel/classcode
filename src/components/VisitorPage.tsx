@@ -38,12 +38,6 @@ export function VisitorPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('all');
   const [readerMessage, setReaderMessage] = useState<MessageRow | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     if (!latestArrival) return;
@@ -72,6 +66,8 @@ export function VisitorPage({
     return <SetupNotice />;
   }
 
+  const showHistorySection = messages.length > 1 || isFiltering;
+
   return (
     <>
       {error && (
@@ -93,7 +89,7 @@ export function VisitorPage({
           <Inbox size={32} strokeWidth={1.6} />
           <div style={{ fontWeight: 600, color: 'var(--text)' }}>No public posts yet</div>
           <div className="muted" style={{ maxWidth: 440, fontSize: 14 }}>
-            Published code, data, and text appear here automatically in real time.
+            Published code, data, text, and pictures appear here automatically in real time.
           </div>
         </section>
       ) : (
@@ -102,87 +98,80 @@ export function VisitorPage({
             <MessageCard
               message={spotlightMessage}
               variant="spotlight"
-              nowMs={nowMs}
               isAdmin={isAdmin}
               onOpenReader={setReaderMessage}
               onDelete={onDeleteMessage}
             />
           </section>
 
-          <section aria-label="Shared feed history">
-            <div className="section-header">
-              <h2 className="section-title">
-                <span>Shared Feed</span>
-                <span className="count-pill">{historyMessages.length}</span>
-              </h2>
+          {showHistorySection && (
+            <section aria-label="Post history">
+              <div className="section-header" style={{ justifyContent: 'flex-end' }}>
+                <div className="toolbar">
+                  <div className="search-box">
+                    <Search size={14} className="search-icon" />
+                    <input
+                      type="search"
+                      className="input"
+                      placeholder="Search code, title, author, or file..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      aria-label="Search posts"
+                    />
+                  </div>
 
-              <div className="toolbar">
-                <div className="search-box">
-                  <Search size={14} className="search-icon" />
-                  <input
-                    type="search"
-                    className="input"
-                    placeholder="Search code, title, author, or file..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    aria-label="Search shared feed"
-                  />
+                  <div className="filter-tabs" role="tablist" aria-label="Filter by format">
+                    {(['all', 'markdown', 'plain', 'code'] as FormatFilter[]).map((fmt) => (
+                      <button
+                        key={fmt}
+                        type="button"
+                        role="tab"
+                        aria-selected={formatFilter === fmt}
+                        className={`filter-tab ${formatFilter === fmt ? 'active' : ''}`}
+                        onClick={() => setFormatFilter(fmt)}
+                      >
+                        {fmt === 'all' ? 'All' : fmt === 'plain' ? 'Plain' : fmt[0].toUpperCase() + fmt.slice(1)}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+              </div>
 
-                <div className="filter-tabs" role="tablist" aria-label="Filter by format">
-                  {(['all', 'markdown', 'plain', 'code'] as FormatFilter[]).map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      role="tab"
-                      aria-selected={formatFilter === fmt}
-                      className={`filter-tab ${formatFilter === fmt ? 'active' : ''}`}
-                      onClick={() => setFormatFilter(fmt)}
-                    >
-                      {fmt === 'all' ? 'All' : fmt === 'plain' ? 'Plain' : fmt[0].toUpperCase() + fmt.slice(1)}
-                    </button>
+              {historyMessages.length === 0 ? (
+                <div className="card empty-state" style={{ padding: '28px 20px' }}>
+                  <div className="muted" style={{ fontSize: 14 }}>
+                    No loaded posts match your filter.
+                  </div>
+                </div>
+              ) : (
+                <div className="feed-list">
+                  {historyMessages.map((msg) => (
+                    <MessageCard
+                      key={msg.id}
+                      message={msg}
+                      variant="feed"
+                      isAdmin={isAdmin}
+                      onOpenReader={setReaderMessage}
+                      onDelete={onDeleteMessage}
+                    />
                   ))}
                 </div>
-              </div>
-            </div>
+              )}
 
-            {historyMessages.length === 0 ? (
-              <div className="card empty-state" style={{ padding: '28px 20px' }}>
-                <div className="muted" style={{ fontSize: 14 }}>
-                  {isFiltering
-                    ? 'No loaded posts match your filter.'
-                    : 'Older dispatches and approved shares will appear here.'}
+              {hasMore && (
+                <div className="load-more-wrap">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={loadingMore}
+                    onClick={onLoadMore}
+                  >
+                    {loadingMore ? 'Loading...' : 'Load older posts'}
+                  </button>
                 </div>
-              </div>
-            ) : (
-              <div className="feed-list">
-                {historyMessages.map((msg) => (
-                  <MessageCard
-                    key={msg.id}
-                    message={msg}
-                    variant="feed"
-                    nowMs={nowMs}
-                    isAdmin={isAdmin}
-                    onOpenReader={setReaderMessage}
-                    onDelete={onDeleteMessage}
-                  />
-                ))}
-              </div>
-            )}
-
-            {hasMore && (
-              <div className="load-more-wrap">
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={loadingMore}
-                  onClick={onLoadMore}
-                >
-                  {loadingMore ? 'Loading...' : 'Load older posts'}
-                </button>
-              </div>
-            )}
-          </section>
+              )}
+            </section>
+          )}
         </>
       )}
 
@@ -202,7 +191,7 @@ export function VisitorPage({
                 textOverflow: 'ellipsis',
               }}
             >
-              {latestArrival.title || latestArrival.source_filename || latestArrival.content.slice(0, 60)}
+              {latestArrival.title || latestArrival.source_filename || (latestArrival.image_url ? 'Picture' : latestArrival.content.slice(0, 60))}
             </div>
           </div>
           <button

@@ -11,19 +11,17 @@ import {
   Maximize2,
   Pin,
   ShieldCheck,
-  Sparkles,
   Trash2,
   User,
 } from 'lucide-react';
 import { copyTextToClipboard, downloadMessageAsFile } from '../lib/fileUtils';
-import { formatExactTime, formatRelativeTime } from '../lib/formatTime';
+import { formatExactTime } from '../lib/formatTime';
 import type { MessageFormat, MessageRow } from '../types';
 import { MessageBody } from './MessageBody';
 
 interface MessageCardProps {
   message: MessageRow;
   variant: 'spotlight' | 'feed';
-  nowMs: number;
   isAdmin?: boolean;
   onOpenReader: (message: MessageRow) => void;
   onDelete?: (id: number, imagePath?: string | null) => Promise<void>;
@@ -46,7 +44,6 @@ function isContentLong(content: string, variant: 'spotlight' | 'feed'): boolean 
 export function MessageCard({
   message,
   variant,
-  nowMs,
   isAdmin = false,
   onOpenReader,
   onDelete,
@@ -83,10 +80,6 @@ export function MessageCard({
     }
   };
 
-  const edited =
-    message.updated_at &&
-    Math.abs(new Date(message.updated_at).getTime() - new Date(message.created_at).getTime()) > 2000;
-
   return (
     <article
       className={`card ${
@@ -98,10 +91,10 @@ export function MessageCard({
       <div className="card-header">
         <div className="card-title-wrap">
           <div className="badge-row">
-            {variant === 'spotlight' && (
-              <span className={`badge ${message.is_pinned ? 'badge-pin' : 'badge-accent'}`}>
-                {message.is_pinned ? <Pin size={11} /> : <Sparkles size={11} />}
-                <span>{message.is_pinned ? 'Pinned Notice' : 'Latest Share'}</span>
+            {variant === 'spotlight' && message.is_pinned && (
+              <span className="badge badge-pin">
+                <Pin size={11} />
+                <span>Pinned Notice</span>
               </span>
             )}
             {variant === 'feed' && message.is_pinned && (
@@ -142,11 +135,6 @@ export function MessageCard({
                 {message.source_filename}
               </span>
             )}
-
-            <span className="timestamp" title={formatExactTime(message.created_at)}>
-              {formatRelativeTime(message.created_at, nowMs)}
-              {edited ? ' · edited' : ''}
-            </span>
           </div>
 
           {message.title && <h2 className="message-title">{message.title}</h2>}
@@ -238,42 +226,46 @@ export function MessageCard({
           </div>
         )}
 
-        {isAdmin && onDelete && (
-          <div className="card-footer-delete">
-            {confirmingDelete ? (
-              <>
+        <div className="card-footer-meta">
+          <span className="timestamp">{formatExactTime(message.created_at)}</span>
+
+          {isAdmin && onDelete && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {confirmingDelete ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    disabled={deleting}
+                    onClick={() => void handleDelete()}
+                  >
+                    <Trash2 size={13} />
+                    <span>{deleting ? 'Deleting...' : 'Confirm'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    disabled={deleting}
+                    onClick={() => setConfirmingDelete(false)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
-                  className="btn btn-sm btn-danger"
-                  disabled={deleting}
-                  onClick={() => void handleDelete()}
+                  className="btn btn-icon-sm btn-ghost"
+                  onClick={() => setConfirmingDelete(true)}
+                  aria-label="Delete post"
+                  title="Delete post (Admin only)"
+                  style={{ color: 'var(--danger)' }}
                 >
-                  <Trash2 size={13} />
-                  <span>{deleting ? 'Deleting...' : 'Confirm'}</span>
+                  <Trash2 size={14} />
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  disabled={deleting}
-                  onClick={() => setConfirmingDelete(false)}
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-icon-sm btn-ghost"
-                onClick={() => setConfirmingDelete(true)}
-                aria-label="Delete post"
-                title="Delete post (Admin only)"
-                style={{ color: 'var(--danger)' }}
-              >
-                <Trash2 size={14} />
-              </button>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </article>
   );

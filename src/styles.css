@@ -446,6 +446,17 @@ select {
   padding: 18px 20px 20px;
 }
 
+.card-footer-meta {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(224, 211, 195, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .card-footer-delete {
   margin-top: 12px;
   padding-top: 10px;
