@@ -1,4 +1,4 @@
--- CodeShare — Supabase Schema, Single-Admin Approval Workflow, Traffic Monitor & Realtime
+-- ClassCode — Supabase Schema, Single-Admin Approval Workflow, Traffic Monitor & Realtime
 -- Run this in your Supabase Dashboard -> SQL Editor (idempotent).
 
 -- 1. Single-admin allowlist table

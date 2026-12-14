@@ -74,7 +74,7 @@ export function VisitorPage({
     <>
       <section className="card share-cta-bar" aria-label="Share code or text">
         <div>
-          <strong style={{ fontSize: 14.5 }}>Want to share code, data, or text on CodeShare?</strong>
+          <strong style={{ fontSize: 14.5 }}>Want to share code, data, or text on ClassCode?</strong>
           <div className="muted" style={{ fontSize: 13 }}>
             Register a free account to submit your snippet — once the admin approves it, it goes live here for everyone.
           </div>

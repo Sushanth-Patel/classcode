@@ -207,7 +207,7 @@ export function AdminPage({
     const client = supabase;
 
     const channel = client
-      .channel('codeshare-admin-live')
+      .channel('classcode-admin-live')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'messages' },
@@ -464,9 +464,9 @@ export function AdminPage({
     return (
       <section className="card auth-card">
         <div>
-          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Admin Sign In — CodeShare</h1>
+          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Admin Sign In — ClassCode</h1>
           <p className="muted" style={{ margin: '6px 0 0', fontSize: 13.5 }}>
-            Only the single CodeShare administrator can publish directly, approve submissions, edit posts, and view
+            Only the single ClassCode administrator can publish directly, approve submissions, edit posts, and view
             traffic analytics.
           </p>
         </div>
@@ -617,7 +617,7 @@ on conflict do nothing;`;
         <div>
           <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
             <ShieldCheck size={20} style={{ color: 'var(--accent)' }} />
-            <span>CodeShare Admin Dashboard</span>
+            <span>ClassCode Admin Dashboard</span>
           </h1>
           <div className="muted" style={{ fontSize: 13 }}>
             Single Admin (<span className="mono">{session.user.email}</span>) · Publish live, moderate requests,

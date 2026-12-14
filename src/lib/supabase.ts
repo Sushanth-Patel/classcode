@@ -330,7 +330,7 @@ export async function deleteMessage(id: number): Promise<void> {
 }
 
 function getOrCreateVisitorKey(): string {
-  const storageKey = 'codeshare_visitor_key';
+  const storageKey = 'classcode_visitor_key';
   const existing = window.localStorage.getItem(storageKey);
   if (existing && existing.length >= 8 && existing.length <= 80) {
     return existing;
@@ -346,7 +346,7 @@ function getOrCreateVisitorKey(): string {
 export async function recordPageVisit(visitPath: string): Promise<void> {
   if (!supabase || typeof window === 'undefined') return;
   const cleanPath = visitPath.slice(0, 120) || '/';
-  const sessionDedupeKey = `codeshare_visit_logged:${cleanPath}`;
+  const sessionDedupeKey = `classcode_visit_logged:${cleanPath}`;
   if (window.sessionStorage.getItem(sessionDedupeKey)) return;
 
   try {

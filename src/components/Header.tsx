@@ -37,7 +37,7 @@ export function Header({
           <span className="brand-mark" aria-hidden="true">
             <Code2 size={18} />
           </span>
-          <span>CodeShare</span>
+          <span>ClassCode</span>
         </a>
 
         <div className="header-actions">

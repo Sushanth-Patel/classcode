@@ -106,7 +106,7 @@ export function useMessages(options?: { trackArrivals?: boolean }) {
     setRealtimeState('connecting');
 
     const channel = client
-      .channel('codeshare-approved-feed')
+      .channel('classcode-approved-feed')
       .on(
         'postgres_changes',
         {

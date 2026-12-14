@@ -45,11 +45,11 @@ export function App() {
 
   useEffect(() => {
     if (route === 'admin') {
-      document.title = 'Admin Console — CodeShare';
+      document.title = 'Admin Console — ClassCode';
     } else if (route === 'submit') {
-      document.title = 'Share & Requests — CodeShare';
+      document.title = 'Share & Requests — ClassCode';
     } else {
-      document.title = 'CodeShare — Live Code & Text Dispatches';
+      document.title = 'ClassCode — Live Code & Text Dispatches';
     }
   }, [route]);
 

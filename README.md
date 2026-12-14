@@ -1,6 +1,6 @@
-# CodeShare — Live Code & Text Sharing on Render Static Sites + Supabase
+# ClassCode — Live Code & Text Sharing on Render Static Sites + Supabase
 
-**CodeShare** is a real-time code, data, and text sharing web app built for **Render Static Sites** + **Supabase**.  
+**ClassCode** is a real-time code, data, and text sharing web app built for **Render Static Sites** + **Supabase**.  
 A single admin can publish immediately and moderate community requests, while anyone can register an account, submit code or text for admin approval, and view approved posts live on the home page with **zero Render redeploys**.
 
 ## Features
