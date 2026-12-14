@@ -214,7 +214,7 @@ create policy "Admins or pending authors can update messages"
 
 drop policy if exists "Admins can delete messages" on public.messages;
 drop policy if exists "Admins or pending authors can delete messages" on public.messages;
-create policy "Admins or pending authors can delete messages"
+create policy "Admins can delete messages"
   on public.messages
   for delete
   to authenticated
@@ -223,11 +223,85 @@ create policy "Admins or pending authors can delete messages"
       select 1 from public.admin_users a
       where a.user_id = (select auth.uid())
     )
-    or (
-      author_id = (select auth.uid())
-      and status = 'pending'
-    )
   );
+
+-- 4b. Private admin username/password credentials (bcrypt via pgcrypto)
+create schema if not exists private;
+revoke all on schema private from public, anon, authenticated;
+grant usage on schema private to service_role;
+
+create table if not exists private.admin_credentials (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  username text not null unique,
+  admin_email text not null unique,
+  password_hash text not null,
+  updated_at timestamptz not null default now()
+);
+
+create unique index if not exists admin_credentials_single_idx
+  on private.admin_credentials ((true));
+
+revoke all on table private.admin_credentials from public, anon, authenticated;
+grant select, insert, update, delete on table private.admin_credentials to service_role;
+
+create or replace function public.verify_admin_login(p_identifier text, p_password text)
+returns table (
+  user_id uuid,
+  admin_email text,
+  username text
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  return query
+  select c.user_id, c.admin_email, c.username
+  from private.admin_credentials c
+  join public.admin_users a on a.user_id = c.user_id
+  where (
+    lower(trim(p_identifier)) = lower(c.username)
+    or lower(trim(p_identifier)) = lower(c.admin_email)
+  )
+  and c.password_hash = extensions.crypt(p_password, c.password_hash);
+end;
+$$;
+
+revoke all on function public.verify_admin_login(text, text) from public, anon, authenticated;
+grant execute on function public.verify_admin_login(text, text) to service_role;
+
+create or replace function public.change_admin_password(
+  p_user_id uuid,
+  p_old_password text,
+  p_new_password text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_updated int;
+begin
+  if p_new_password is null or char_length(p_new_password) < 4 or char_length(p_new_password) > 128 then
+    return false;
+  end if;
+
+  update private.admin_credentials c
+  set
+    password_hash = extensions.crypt(p_new_password, extensions.gen_salt('bf', 10)),
+    updated_at = now()
+  where c.user_id = p_user_id
+    and exists (select 1 from public.admin_users a where a.user_id = p_user_id)
+    and c.password_hash = extensions.crypt(p_old_password, c.password_hash);
+
+  get diagnostics v_updated = row_count;
+  return v_updated > 0;
+end;
+$$;
+
+revoke all on function public.change_admin_password(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.change_admin_password(uuid, text, text) to service_role;
 
 -- 5. Atomic single-spotlight pin helper (only approved posts can be pinned)
 create or replace function public.set_message_pin(target_id bigint, should_pin boolean)

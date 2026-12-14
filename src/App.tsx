@@ -1,8 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { ShieldAlert, Send } from 'lucide-react';
+import { AuthView } from './components/AuthView';
 import { Header, type AppRoute } from './components/Header';
 import { VisitorPage } from './components/VisitorPage';
 import { useMessages } from './hooks/useMessages';
-import { recordPageVisit } from './lib/supabase';
+import {
+  checkIsAdmin,
+  deleteMessage,
+  isSupabaseConfigured,
+  recordPageVisit,
+  supabase,
+} from './lib/supabase';
 
 const AdminPage = lazy(() =>
   import('./components/AdminPage').then((mod) => ({ default: mod.AdminPage })),
@@ -22,11 +31,20 @@ function detectRoute(): AppRoute {
   if (path === '/submit' || path.startsWith('/submit/') || hash === '#/submit') {
     return 'submit';
   }
+  if (path === '/login' || path.startsWith('/login/') || hash === '#/login') {
+    return 'login';
+  }
+  if (path === '/register' || path.startsWith('/register/') || hash === '#/register') {
+    return 'register';
+  }
   return 'visitor';
 }
 
 export function App() {
   const [route, setRoute] = useState<AppRoute>(detectRoute);
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(!isSupabaseConfigured);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
 
   const {
     messages,
@@ -44,21 +62,59 @@ export function App() {
   } = useMessages({ trackArrivals: route === 'visitor' });
 
   useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const client = supabase;
+
+    const syncUser = async (nextSession: Session | null) => {
+      setSession(nextSession);
+      if (nextSession?.user) {
+        const ok = await checkIsAdmin(nextSession.user.id).catch(() => false);
+        setIsAdmin(ok);
+      } else {
+        setIsAdmin(false);
+      }
+      setAuthReady(true);
+    };
+
+    void client.auth.getSession().then(({ data }) => {
+      void syncUser(data.session);
+    });
+
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((_event, nextSession) => {
+      void syncUser(nextSession);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
     if (route === 'admin') {
       document.title = 'Admin Console — ClassCode';
     } else if (route === 'submit') {
       document.title = 'Share & Requests — ClassCode';
+    } else if (route === 'login') {
+      document.title = 'Login — ClassCode';
+    } else if (route === 'register') {
+      document.title = 'Register — ClassCode';
     } else {
       document.title = 'ClassCode — Live Code & Text Dispatches';
     }
   }, [route]);
 
-  // Record visitor traffic on public routes (/ and /submit/)
   useEffect(() => {
-    if (route === 'admin') return;
-    const visitPath = route === 'submit' ? '/submit/' : '/';
+    if (route === 'admin' || isAdmin) return;
+    const visitPath =
+      route === 'submit'
+        ? '/submit/'
+        : route === 'login'
+          ? '/login/'
+          : route === 'register'
+            ? '/register/'
+            : '/';
     void recordPageVisit(visitPath);
-  }, [route]);
+  }, [route, isAdmin]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -70,7 +126,15 @@ export function App() {
 
   const navigate = useCallback((nextRoute: AppRoute) => {
     const targetPath =
-      nextRoute === 'admin' ? '/admin/' : nextRoute === 'submit' ? '/submit/' : '/';
+      nextRoute === 'admin'
+        ? '/admin/'
+        : nextRoute === 'submit'
+          ? '/submit/'
+          : nextRoute === 'login'
+            ? '/login/'
+            : nextRoute === 'register'
+              ? '/register/'
+              : '/';
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, '', targetPath);
     }
@@ -78,13 +142,30 @@ export function App() {
     window.scrollTo({ top: 0 });
   }, []);
 
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setIsAdmin(false);
+    setSession(null);
+    if (route === 'admin' || route === 'submit') {
+      navigate('visitor');
+    }
+  };
+
+  const handleAdminDeleteFromHome = async (id: number) => {
+    await deleteMessage(id);
+    await refresh({ silent: true });
+  };
+
   return (
     <div className="app-shell">
       <Header
         route={route}
         onNavigate={navigate}
         realtimeState={realtimeState}
-        onRefresh={() => void refresh()}
+        isAuthenticated={Boolean(session)}
+        isAdmin={isAdmin}
+        onSignOut={() => void handleSignOut()}
       />
 
       <main className="main-content">
@@ -97,41 +178,93 @@ export function App() {
             hasMore={hasMore}
             error={error}
             latestArrival={latestArrival}
+            isAdmin={isAdmin}
             onDismissArrival={dismissLatestArrival}
             onLoadMore={() => void loadMore()}
-            onNavigateSubmit={() => navigate('submit')}
+            onDeleteMessage={handleAdminDeleteFromHome}
+          />
+        )}
+
+        {(route === 'login' || route === 'register') && (
+          <AuthView
+            key={route}
+            initialMode={route === 'register' ? 'register' : 'login'}
+            onSuccess={(adminFlag) => navigate(adminFlag ? 'admin' : 'submit')}
           />
         )}
 
         {route === 'submit' && (
-          <Suspense
-            fallback={
-              <section className="card empty-state">
-                <div className="muted">Loading submission portal...</div>
-              </section>
-            }
-          >
-            <SubmitPage
-              onNavigateHome={() => navigate('visitor')}
-              onNavigateAdmin={() => navigate('admin')}
+          !authReady ? (
+            <section className="card empty-state">
+              <div className="muted">Checking account session...</div>
+            </section>
+          ) : !session ? (
+            <AuthView
+              initialMode="register"
+              onSuccess={(adminFlag) => navigate(adminFlag ? 'admin' : 'submit')}
             />
-          </Suspense>
+          ) : (
+            <Suspense
+              fallback={
+                <section className="card empty-state">
+                  <div className="muted">Loading submission portal...</div>
+                </section>
+              }
+            >
+              <SubmitPage
+                session={session}
+                isAdmin={isAdmin}
+                onNavigateHome={() => navigate('visitor')}
+                onNavigateAdmin={() => navigate('admin')}
+              />
+            </Suspense>
+          )
         )}
 
         {route === 'admin' && (
-          <Suspense
-            fallback={
-              <section className="card empty-state">
-                <div className="muted">Loading admin console...</div>
-              </section>
-            }
-          >
-            <AdminPage
-              pinnedMessage={pinnedMessage}
-              onRefreshPublicFeed={() => refresh({ silent: true })}
-              onNavigateSubmit={() => navigate('submit')}
+          !authReady ? (
+            <section className="card empty-state">
+              <div className="muted">Checking session...</div>
+            </section>
+          ) : !session ? (
+            <AuthView
+              initialMode="login"
+              onSuccess={(adminFlag) => navigate(adminFlag ? 'admin' : 'submit')}
             />
-          </Suspense>
+          ) : !isAdmin ? (
+            <section className="card" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="alert alert-error">
+                <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <strong>Admin Access Restricted</strong>
+                  <div style={{ marginTop: 4 }}>
+                    Only the single ClassCode administrator can open the Admin Dashboard. Use{' '}
+                    <strong>Share / Request</strong> to submit code or text for approval.
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="button" className="btn btn-primary" onClick={() => navigate('submit')}>
+                  <Send size={14} />
+                  <span>Go to Share / Request</span>
+                </button>
+              </div>
+            </section>
+          ) : (
+            <Suspense
+              fallback={
+                <section className="card empty-state">
+                  <div className="muted">Loading admin console...</div>
+                </section>
+              }
+            >
+              <AdminPage
+                session={session}
+                pinnedMessage={pinnedMessage}
+                onRefreshPublicFeed={() => refresh({ silent: true })}
+              />
+            </Suspense>
+          )
         )}
       </main>
     </div>

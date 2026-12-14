@@ -6,17 +6,14 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Copy,
   Edit3,
   Eye,
   FileUp,
-  LogOut,
+  KeyRound,
   Pin,
   PinOff,
-  RefreshCw,
   Search,
   Send,
-  ShieldAlert,
   ShieldCheck,
   Trash2,
   User,
@@ -25,18 +22,16 @@ import {
 } from 'lucide-react';
 import {
   ACCEPTED_TEXT_EXTENSIONS,
-  copyTextToClipboard,
   MAX_TEXT_LENGTH,
   readTextFileSafely,
 } from '../lib/fileUtils';
 import { formatExactTime, formatRelativeTime } from '../lib/formatTime';
 import {
-  checkIsAdmin,
+  changeAdminPassword,
   deleteMessage,
   fetchAdminMessagesPage,
   fetchPendingSubmissions,
   fetchTrafficStats,
-  isSupabaseConfigured,
   publishAdminMessage,
   reviewSubmission,
   supabase,
@@ -51,14 +46,14 @@ import type {
   TrafficStats,
 } from '../types';
 import { MessageBody } from './MessageBody';
+import { PasswordInput } from './PasswordInput';
 import { ReaderModal } from './ReaderModal';
-import { SetupNotice } from './SetupNotice';
 import { TrafficMonitor } from './TrafficMonitor';
 
 interface AdminPageProps {
+  session: Session;
   pinnedMessage: MessageRow | null;
   onRefreshPublicFeed: () => Promise<void>;
-  onNavigateSubmit: () => void;
 }
 
 type EditorMode = 'write' | 'preview' | 'split';
@@ -73,33 +68,19 @@ const EMPTY_DRAFT: MessageDraft = {
 };
 
 export function AdminPage({
+  session,
   pinnedMessage,
   onRefreshPublicFeed,
-  onNavigateSubmit,
 }: AdminPageProps) {
-  const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState<boolean>(!isSupabaseConfigured);
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
-  const [checkingAdmin, setCheckingAdmin] = useState<boolean>(false);
-
-  // Sign-in form
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-
-  // Admin data
   const [allMessages, setAllMessages] = useState<MessageRow[]>([]);
   const [pendingQueue, setPendingQueue] = useState<MessageRow[]>([]);
   const [hasMore, setHasMore] = useState(false);
-  const [loadingList, setLoadingList] = useState(false);
+  const [loadingList, setLoadingList] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
 
-  // Traffic stats
   const [trafficStats, setTrafficStats] = useState<TrafficStats | null>(null);
   const [loadingTraffic, setLoadingTraffic] = useState(false);
 
-  // Composer state
   const [draft, setDraft] = useState<MessageDraft>(EMPTY_DRAFT);
   const [editingRow, setEditingRow] = useState<MessageRow | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('write');
@@ -109,7 +90,15 @@ export function AdminPage({
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [liveAlert, setLiveAlert] = useState<string | null>(null);
 
-  // Queue / manager controls
+  // Change Password form
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [oldPassword, setOldPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
+
   const [filterText, setFilterText] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
@@ -117,7 +106,6 @@ export function AdminPage({
   const [rejectNote, setRejectNote] = useState('');
   const [busyRowId, setBusyRowId] = useState<number | null>(null);
   const [readerItem, setReaderItem] = useState<MessageRow | null>(null);
-  const [copiedSql, setCopiedSql] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
@@ -153,57 +141,13 @@ export function AdminPage({
     }
   }, []);
 
-  const verifyAdmin = useCallback(
-    async (userId: string) => {
-      setCheckingAdmin(true);
-      try {
-        const ok = await checkIsAdmin(userId);
-        setIsAdmin(ok);
-        if (ok) {
-          await Promise.all([loadAdminMessages(), loadTraffic()]);
-        }
-      } catch (err) {
-        setIsAdmin(false);
-        setAuthError(err instanceof Error ? err.message : 'Unable to verify admin privileges.');
-      } finally {
-        setCheckingAdmin(false);
-      }
-    },
-    [loadAdminMessages, loadTraffic],
-  );
-
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
-    const client = supabase;
+    void Promise.all([loadAdminMessages(), loadTraffic()]);
+  }, [loadAdminMessages, loadTraffic]);
 
-    void client.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setAuthReady(true);
-      if (data.session?.user) {
-        void verifyAdmin(data.session.user.id);
-      } else {
-        setIsAdmin(null);
-      }
-    });
-
-    const {
-      data: { subscription },
-    } = client.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-      setAuthReady(true);
-      if (nextSession?.user) {
-        void verifyAdmin(nextSession.user.id);
-      } else {
-        setIsAdmin(null);
-      }
-    });
-
-    return () => subscription.unsubscribe();
-  }, [verifyAdmin]);
-
-  // Live Realtime alerts for incoming user submissions and live traffic ticks
+  // Automatic live Realtime + periodic sync for Admin Dashboard
   useEffect(() => {
-    if (!supabase || !isAdmin) return;
+    if (!supabase) return;
     const client = supabase;
 
     const channel = client
@@ -234,10 +178,17 @@ export function AdminPage({
       )
       .subscribe();
 
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void Promise.all([loadAdminMessages(), loadTraffic()]);
+      }
+    }, 20_000);
+
     return () => {
+      window.clearInterval(timer);
       void client.removeChannel(channel);
     };
-  }, [isAdmin, loadAdminMessages, loadTraffic]);
+  }, [loadAdminMessages, loadTraffic]);
 
   useEffect(() => {
     if (!actionSuccess) return;
@@ -269,32 +220,6 @@ export function AdminPage({
     }
   };
 
-  const handleSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!supabase) return;
-    setAuthError(null);
-    setAuthLoading(true);
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (error) throw error;
-      setPassword('');
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in failed.');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    setDraft(EMPTY_DRAFT);
-    setEditingRow(null);
-  };
-
   const handleFileSelected = async (file: File) => {
     setActionError(null);
     try {
@@ -312,7 +237,6 @@ export function AdminPage({
   };
 
   const handleSave = async (opts?: { andApprove?: boolean }) => {
-    if (!session?.user) return;
     if (!draft.content.trim()) {
       setActionError('Content cannot be empty.');
       return;
@@ -325,6 +249,9 @@ export function AdminPage({
     setSubmitting(true);
     setActionError(null);
     setActionSuccess(null);
+
+    const adminName =
+      (session.user.user_metadata?.display_name as string | undefined) || 'Sushanth Patel';
 
     try {
       if (editingRow) {
@@ -339,8 +266,8 @@ export function AdminPage({
         }
         setEditingRow(null);
       } else {
-        await publishAdminMessage(draft, session.user.id, 'Admin');
-        setActionSuccess('Published live! Visitors on Home see this immediately without redeploying.');
+        await publishAdminMessage(draft, session.user.id, adminName);
+        setActionSuccess('Published live! Visitors see this immediately without redeploying.');
       }
 
       setDraft(EMPTY_DRAFT);
@@ -367,7 +294,6 @@ export function AdminPage({
   };
 
   const handleApprove = async (row: MessageRow, pinToSpotlight = false) => {
-    if (!session?.user) return;
     setBusyRowId(row.id);
     setActionError(null);
     try {
@@ -386,7 +312,6 @@ export function AdminPage({
   };
 
   const handleReject = async (row: MessageRow) => {
-    if (!session?.user) return;
     setBusyRowId(row.id);
     setActionError(null);
     try {
@@ -437,6 +362,34 @@ export function AdminPage({
     }
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordSuccess(null);
+
+    if (newPassword.length < 4) {
+      setPasswordError('New password must be at least 4 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('New password and confirmation do not match.');
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      await changeAdminPassword(oldPassword, newPassword);
+      setOldPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordSuccess('Admin password updated! Use your new password next time you log in.');
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : 'Failed to update password.');
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
   const filteredMessages = useMemo(() => {
     const q = filterText.trim().toLowerCase();
     return allMessages.filter((m) => {
@@ -448,168 +401,10 @@ export function AdminPage({
     });
   }, [allMessages, filterText, statusFilter]);
 
-  if (!isSupabaseConfigured) {
-    return <SetupNotice />;
-  }
-
-  if (!authReady) {
-    return (
-      <section className="card empty-state">
-        <div className="muted">Checking admin session...</div>
-      </section>
-    );
-  }
-
-  if (!session) {
-    return (
-      <section className="card auth-card">
-        <div>
-          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Admin Sign In — ClassCode</h1>
-          <p className="muted" style={{ margin: '6px 0 0', fontSize: 13.5 }}>
-            Only the single ClassCode administrator can publish directly, approve submissions, edit posts, and view
-            traffic analytics.
-          </p>
-        </div>
-
-        {authError && (
-          <div className="alert alert-error" role="alert">
-            <AlertCircle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
-            <span>{authError}</span>
-          </div>
-        )}
-
-        <form onSubmit={(e) => void handleSignIn(e)} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="field">
-            <label htmlFor="admin-email">Admin Email</label>
-            <input
-              id="admin-email"
-              type="email"
-              className="input"
-              required
-              autoComplete="email"
-              placeholder="admin@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor="admin-password">Password</label>
-            <input
-              id="admin-password"
-              type="password"
-              className="input"
-              required
-              autoComplete="current-password"
-              placeholder="••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </div>
-
-          <button type="submit" className="btn btn-primary" disabled={authLoading}>
-            {authLoading ? 'Signing in...' : 'Sign In to Admin Dashboard'}
-          </button>
-        </form>
-
-        <div className="muted" style={{ fontSize: 13 }}>
-          Want to submit code or text as a community member?{' '}
-          <a
-            href="/submit/"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigateSubmit();
-            }}
-          >
-            Register &amp; Request here
-          </a>
-          .
-        </div>
-      </section>
-    );
-  }
-
-  if (checkingAdmin && isAdmin === null) {
-    return (
-      <section className="card empty-state">
-        <div className="muted">Verifying single-admin authorization...</div>
-      </section>
-    );
-  }
-
-  if (isAdmin === false) {
-    const grantSql = `insert into public.admin_users (user_id, label)
-values ('${session.user.id}', '${(session.user.email ?? 'admin').replace(/'/g, "''")}')
-on conflict do nothing;`;
-
-    return (
-      <section className="card" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div className="alert alert-error">
-          <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div>
-            <strong>Admin Access Restricted</strong>
-            <div style={{ marginTop: 4 }}>
-              Signed in as <code className="mono">{session.user.email}</code>. Only the single site administrator can
-              access the Admin Dashboard. To submit code or text for approval, use{' '}
-              <strong>Share / Request</strong>.
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary" onClick={onNavigateSubmit}>
-            <Send size={14} />
-            <span>Go to Share / Request</span>
-          </button>
-
-          <button type="button" className="btn" onClick={() => void handleSignOut()}>
-            <LogOut size={14} />
-            <span>Sign Out</span>
-          </button>
-        </div>
-
-        <details style={{ fontSize: 13 }} className="muted">
-          <summary style={{ cursor: 'pointer', fontWeight: 500 }}>
-            Site owner first-time admin setup (if no admin exists yet)
-          </summary>
-          <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div>
-              Run this in Supabase SQL Editor to claim the single admin slot (enforced at 1 row by Postgres):
-            </div>
-            <pre className="setup-code">{grantSql}</pre>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  void copyTextToClipboard(grantSql).then((ok) => {
-                    if (!ok) return;
-                    setCopiedSql(true);
-                    window.setTimeout(() => setCopiedSql(false), 1600);
-                  });
-                }}
-              >
-                {copiedSql ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedSql ? 'Copied' : 'Copy SQL'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={checkingAdmin}
-                onClick={() => void verifyAdmin(session.user.id)}
-              >
-                <RefreshCw size={13} />
-                <span>Re-check Admin Status</span>
-              </button>
-            </div>
-          </div>
-        </details>
-      </section>
-    );
-  }
-
   const charCount = draft.content.length;
   const overLimit = charCount > MAX_TEXT_LENGTH;
+  const adminDisplay =
+    (session.user.user_metadata?.display_name as string | undefined) || 'Sushanth Patel';
 
   return (
     <div className="admin-grid">
@@ -620,16 +415,97 @@ on conflict do nothing;`;
             <span>ClassCode Admin Dashboard</span>
           </h1>
           <div className="muted" style={{ fontSize: 13 }}>
-            Single Admin (<span className="mono">{session.user.email}</span>) · Publish live, moderate requests,
-            edit any post, and monitor traffic
+            Signed in as <strong>{adminDisplay}</strong> · Publish live, approve requests, edit any post, and monitor
+            traffic
           </div>
         </div>
 
-        <button type="button" className="btn btn-sm" onClick={() => void handleSignOut()}>
-          <LogOut size={13} />
-          <span>Sign Out</span>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => {
+            setShowPasswordForm((prev) => !prev);
+            setPasswordError(null);
+            setPasswordSuccess(null);
+          }}
+        >
+          <KeyRound size={13} />
+          <span>{showPasswordForm ? 'Close Password Settings' : 'Change Password'}</span>
         </button>
       </div>
+
+      {showPasswordForm && (
+        <section className="card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div>
+              <strong style={{ fontSize: 15 }}>Change Admin Password</strong>
+              <div className="muted" style={{ fontSize: 12.5 }}>
+                Enter your current (old) password and your new password to update your admin credentials.
+              </div>
+            </div>
+          </div>
+
+          {passwordError && (
+            <div className="alert alert-error" role="alert">
+              <AlertCircle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{passwordError}</span>
+            </div>
+          )}
+
+          {passwordSuccess && (
+            <div className="alert alert-accent" role="status">
+              <CheckCircle2 size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{passwordSuccess}</span>
+            </div>
+          )}
+
+          <form onSubmit={(e) => void handleChangePassword(e)} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="password-change-grid">
+              <div className="field">
+                <label htmlFor="old-pass">Old Password</label>
+                <PasswordInput
+                  id="old-pass"
+                  value={oldPassword}
+                  onChange={setOldPassword}
+                  autoComplete="current-password"
+                  placeholder="Enter old password"
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="new-pass">New Password</label>
+                <PasswordInput
+                  id="new-pass"
+                  value={newPassword}
+                  onChange={setNewPassword}
+                  minLength={4}
+                  autoComplete="new-password"
+                  placeholder="Enter new password"
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="confirm-pass">Confirm New Password</label>
+                <PasswordInput
+                  id="confirm-pass"
+                  value={confirmPassword}
+                  onChange={setConfirmPassword}
+                  minLength={4}
+                  autoComplete="new-password"
+                  placeholder="Re-enter new password"
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="submit" className="btn btn-primary" disabled={changingPassword}>
+                <KeyRound size={14} />
+                <span>{changingPassword ? 'Updating...' : 'Update Password'}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {liveAlert && (
         <div className="alert alert-pin" role="status">
@@ -678,7 +554,6 @@ on conflict do nothing;`;
         </div>
       )}
 
-      {/* Daily & Monthly Traffic Monitor */}
       <TrafficMonitor
         stats={trafficStats}
         loading={loadingTraffic}
@@ -686,7 +561,6 @@ on conflict do nothing;`;
         onRefresh={() => void loadTraffic()}
       />
 
-      {/* Admin Composer (Publish Direct or Edit Any Admin/User Post) */}
       <form
         className={`card composer-card ${isDragging ? 'dragging' : ''}`}
         onSubmit={(e) => {
@@ -912,7 +786,6 @@ on conflict do nothing;`;
         </div>
       </form>
 
-      {/* Pending User Requests Queue */}
       <section aria-label="Pending approval requests">
         <div className="section-header">
           <h2 className="section-title">
@@ -925,7 +798,7 @@ on conflict do nothing;`;
         {pendingQueue.length === 0 ? (
           <div className="card empty-state" style={{ padding: '24px 20px' }}>
             <div className="muted" style={{ fontSize: 14 }}>
-              No pending requests. New submissions from registered users will appear here immediately.
+              No pending requests. New submissions from registered users will appear here automatically.
             </div>
           </div>
         ) : (
@@ -939,7 +812,7 @@ on conflict do nothing;`;
                 <div
                   key={row.id}
                   className="card"
-                  style={{ padding: '16px 18px', borderColor: 'var(--pin-border)' }}
+                  style={{ padding: '16px 18px', outlineColor: 'var(--pin-border)' }}
                 >
                   <div
                     style={{
@@ -1048,7 +921,7 @@ on conflict do nothing;`;
                         className="input"
                         style={{ flex: 1, minWidth: 220 }}
                         maxLength={500}
-                        placeholder="Optional note for the contributor (e.g., reason for decline)..."
+                        placeholder="Optional note for the contributor..."
                         value={rejectNote}
                         onChange={(e) => setRejectNote(e.target.value)}
                       />
@@ -1076,7 +949,6 @@ on conflict do nothing;`;
         )}
       </section>
 
-      {/* All Posts Manager (Admin + User posts — all editable!) */}
       <section aria-label="Manage all posts">
         <div className="section-header">
           <h2 className="section-title">
@@ -1155,7 +1027,7 @@ on conflict do nothing;`;
 
                         {msg.is_admin_post ? (
                           <span className="badge badge-accent">
-                            <ShieldCheck size={11} /> Admin
+                            <ShieldCheck size={11} /> {msg.author_name || 'Sushanth Patel'}
                           </span>
                         ) : (
                           <span className="badge">
@@ -1230,39 +1102,44 @@ on conflict do nothing;`;
                         <Edit3 size={13} />
                         <span>Edit</span>
                       </button>
+                    </div>
+                  </div>
 
-                      {confirmingDelete ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
-                            disabled={busy}
-                            onClick={() => void handleDelete(msg.id)}
-                          >
-                            <Trash2 size={13} />
-                            <span>{busy ? 'Deleting...' : 'Confirm?'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            disabled={busy}
-                            onClick={() => setConfirmDeleteId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
+                  {/* Admin-only small delete icon below post text */}
+                  <div className="card-footer-delete">
+                    {confirmingDelete ? (
+                      <>
                         <button
                           type="button"
-                          className="btn btn-sm"
+                          className="btn btn-sm btn-danger"
                           disabled={busy}
-                          onClick={() => setConfirmDeleteId(msg.id)}
+                          onClick={() => void handleDelete(msg.id)}
                         >
                           <Trash2 size={13} />
-                          <span>Delete</span>
+                          <span>{busy ? 'Deleting...' : 'Confirm?'}</span>
                         </button>
-                      )}
-                    </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-icon-sm btn-ghost"
+                        disabled={busy}
+                        onClick={() => setConfirmDeleteId(msg.id)}
+                        aria-label="Delete post"
+                        title="Delete post"
+                        style={{ color: 'var(--danger)' }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
               );

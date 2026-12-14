@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, ArrowUp, Inbox, Search, Send, Sparkles, X } from 'lucide-react';
+import { AlertCircle, ArrowUp, Inbox, Search, Sparkles, X } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import type { MessageFormat, MessageRow } from '../types';
 import { MessageCard } from './MessageCard';
@@ -14,9 +14,10 @@ interface VisitorPageProps {
   hasMore: boolean;
   error: string | null;
   latestArrival: MessageRow | null;
+  isAdmin: boolean;
   onDismissArrival: () => void;
   onLoadMore: () => void;
-  onNavigateSubmit: () => void;
+  onDeleteMessage: (id: number) => Promise<void>;
 }
 
 type FormatFilter = 'all' | MessageFormat;
@@ -29,9 +30,10 @@ export function VisitorPage({
   hasMore,
   error,
   latestArrival,
+  isAdmin,
   onDismissArrival,
   onLoadMore,
-  onNavigateSubmit,
+  onDeleteMessage,
 }: VisitorPageProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('all');
@@ -72,26 +74,6 @@ export function VisitorPage({
 
   return (
     <>
-      <section className="card share-cta-bar" aria-label="Share code or text">
-        <div>
-          <strong style={{ fontSize: 14.5 }}>Want to share code, data, or text on ClassCode?</strong>
-          <div className="muted" style={{ fontSize: 13 }}>
-            Register a free account to submit your snippet — once the admin approves it, it goes live here for everyone.
-          </div>
-        </div>
-        <a
-          href="/submit/"
-          className="btn btn-primary btn-sm"
-          onClick={(e) => {
-            e.preventDefault();
-            onNavigateSubmit();
-          }}
-        >
-          <Send size={13} />
-          <span>Register &amp; Share</span>
-        </a>
-      </section>
-
       {error && (
         <div className="alert alert-error" role="alert">
           <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
@@ -104,27 +86,15 @@ export function VisitorPage({
 
       {loading ? (
         <section className="card empty-state">
-          <div className="muted">Loading live shares...</div>
+          <div className="muted">Loading live posts...</div>
         </section>
       ) : !spotlightMessage ? (
         <section className="card empty-state">
           <Inbox size={32} strokeWidth={1.6} />
           <div style={{ fontWeight: 600, color: 'var(--text)' }}>No public posts yet</div>
           <div className="muted" style={{ maxWidth: 440, fontSize: 14 }}>
-            Admin dispatches and approved user submissions appear here in real time with no redeploy needed.
+            Published code, data, and text appear here automatically in real time.
           </div>
-          <a
-            href="/submit/"
-            className="btn btn-primary"
-            style={{ marginTop: 6 }}
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigateSubmit();
-            }}
-          >
-            <Send size={14} />
-            <span>Submit Code / Text</span>
-          </a>
         </section>
       ) : (
         <>
@@ -133,7 +103,9 @@ export function VisitorPage({
               message={spotlightMessage}
               variant="spotlight"
               nowMs={nowMs}
+              isAdmin={isAdmin}
               onOpenReader={setReaderMessage}
+              onDelete={onDeleteMessage}
             />
           </section>
 
@@ -179,7 +151,7 @@ export function VisitorPage({
                 <div className="muted" style={{ fontSize: 14 }}>
                   {isFiltering
                     ? 'No loaded posts match your filter.'
-                    : 'Older dispatches and approved community shares will appear here.'}
+                    : 'Older dispatches and approved shares will appear here.'}
                 </div>
               </div>
             ) : (
@@ -190,7 +162,9 @@ export function VisitorPage({
                     message={msg}
                     variant="feed"
                     nowMs={nowMs}
+                    isAdmin={isAdmin}
                     onOpenReader={setReaderMessage}
+                    onDelete={onDeleteMessage}
                   />
                 ))}
               </div>

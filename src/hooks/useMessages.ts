@@ -199,11 +199,15 @@ export function useMessages(options?: { trackArrivals?: boolean }) {
     };
   }, [refresh, trackArrivals]);
 
+  // Automatic silent background sync so visitors stay updated even across proxies
   useEffect(() => {
-    if (!isSupabaseConfigured || realtimeState === 'live') return;
+    if (!isSupabaseConfigured) return;
+    const intervalMs = realtimeState === 'live' ? 20_000 : 10_000;
     const timer = window.setInterval(() => {
-      void refresh({ silent: true });
-    }, 30_000);
+      if (document.visibilityState === 'visible') {
+        void refresh({ silent: true });
+      }
+    }, intervalMs);
     return () => window.clearInterval(timer);
   }, [realtimeState, refresh]);
 

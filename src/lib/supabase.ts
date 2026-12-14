@@ -150,6 +150,91 @@ export async function checkIsAdmin(userId: string): Promise<boolean> {
   return Boolean(data);
 }
 
+export async function signInUnified(
+  identifier: string,
+  password: string,
+): Promise<{ isAdmin: boolean }> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const trimmed = identifier.trim();
+
+  // Route username logins (e.g., "Sushanth Patel") or the internal admin email
+  // through the admin-login Edge Function (bcrypt check + magiclink OTP exchange).
+  if (!trimmed.includes('@') || trimmed.toLowerCase() === 'sushanthpatel.admin@classcode.app') {
+    const res = await fetch(`${supabaseUrl}/functions/v1/admin-login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: supabaseKey,
+      },
+      body: JSON.stringify({ identifier: trimmed, password }),
+    });
+
+    const body = (await res.json().catch(() => ({}))) as {
+      token_hash?: string;
+      error?: string;
+    };
+
+    if (!res.ok || !body.token_hash) {
+      throw new Error(body.error || 'Invalid login credentials.');
+    }
+
+    const { data: otpData, error: otpErr } = await supabase.auth.verifyOtp({
+      token_hash: body.token_hash,
+      type: 'email',
+    });
+
+    if (otpErr || !otpData.user) {
+      throw new Error(otpErr?.message || 'Failed to establish session.');
+    }
+
+    const admin = await checkIsAdmin(otpData.user.id);
+    return { isAdmin: admin };
+  }
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: trimmed,
+    password,
+  });
+
+  if (error || !data.user) {
+    throw new Error(error?.message || 'Invalid login credentials.');
+  }
+
+  const admin = await checkIsAdmin(data.user.id);
+  return { isAdmin: admin };
+}
+
+export async function changeAdminPassword(
+  oldPassword: string,
+  newPassword: string,
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData.session?.access_token;
+  if (!accessToken) {
+    throw new Error('Your session has expired. Please log in again.');
+  }
+
+  const res = await fetch(`${supabaseUrl}/functions/v1/admin-change-password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: supabaseKey,
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ oldPassword, newPassword }),
+  });
+
+  const body = (await res.json().catch(() => ({}))) as {
+    success?: boolean;
+    error?: string;
+  };
+
+  if (!res.ok || !body.success) {
+    throw new Error(body.error || 'Failed to change password.');
+  }
+}
+
 export async function publishAdminMessage(
   draft: MessageDraft,
   adminId: string,

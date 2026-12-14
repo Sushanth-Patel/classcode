@@ -79,7 +79,11 @@ export function MessageBody({ content, format, sourceFilename }: MessageBodyProp
   }, [format, markdownHtml]);
 
   if (format === 'plain') {
-    return <pre className="plain-text-view">{content}</pre>;
+    return (
+      <div className="plain-block-shell">
+        <pre className="plain-text-view">{content}</pre>
+      </div>
+    );
   }
 
   if (format === 'code' && highlightedCode) {

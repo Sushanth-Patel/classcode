@@ -11,6 +11,7 @@ import {
   Pin,
   ShieldCheck,
   Sparkles,
+  Trash2,
   User,
 } from 'lucide-react';
 import { copyTextToClipboard, downloadMessageAsFile } from '../lib/fileUtils';
@@ -22,7 +23,9 @@ interface MessageCardProps {
   message: MessageRow;
   variant: 'spotlight' | 'feed';
   nowMs: number;
+  isAdmin?: boolean;
   onOpenReader: (message: MessageRow) => void;
+  onDelete?: (id: number) => Promise<void>;
 }
 
 const FORMAT_LABELS: Record<MessageFormat, string> = {
@@ -39,9 +42,18 @@ function isContentLong(content: string, variant: 'spotlight' | 'feed'): boolean 
   return lines > 14 || content.length > 900;
 }
 
-export function MessageCard({ message, variant, nowMs, onOpenReader }: MessageCardProps) {
+export function MessageCard({
+  message,
+  variant,
+  nowMs,
+  isAdmin = false,
+  onOpenReader,
+  onDelete,
+}: MessageCardProps) {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const long = isContentLong(message.content, variant);
   const isCollapsed = long && !expanded;
@@ -55,6 +67,17 @@ export function MessageCard({ message, variant, nowMs, onOpenReader }: MessageCa
 
   const handleDownload = () => {
     downloadMessageAsFile(message.content, message.source_filename, message.format, message.id);
+  };
+
+  const handleDelete = async () => {
+    if (!onDelete) return;
+    setDeleting(true);
+    try {
+      await onDelete(message.id);
+    } finally {
+      setDeleting(false);
+      setConfirmingDelete(false);
+    }
   };
 
   const edited =
@@ -88,7 +111,7 @@ export function MessageCard({ message, variant, nowMs, onOpenReader }: MessageCa
             {message.is_admin_post ? (
               <span className="badge badge-accent">
                 <ShieldCheck size={11} />
-                <span>Admin</span>
+                <span>{message.author_name || 'Sushanth Patel'}</span>
               </span>
             ) : (
               <span className="badge">
@@ -164,6 +187,43 @@ export function MessageCard({ message, variant, nowMs, onOpenReader }: MessageCa
               {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               <span>{expanded ? 'Collapse' : 'Show full text'}</span>
             </button>
+          </div>
+        )}
+
+        {isAdmin && onDelete && (
+          <div className="card-footer-delete">
+            {confirmingDelete ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  disabled={deleting}
+                  onClick={() => void handleDelete()}
+                >
+                  <Trash2 size={13} />
+                  <span>{deleting ? 'Deleting...' : 'Confirm'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  disabled={deleting}
+                  onClick={() => setConfirmingDelete(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-icon-sm btn-ghost"
+                onClick={() => setConfirmingDelete(true)}
+                aria-label="Delete post"
+                title="Delete post (Admin only)"
+                style={{ color: 'var(--danger)' }}
+              >
+                <Trash2 size={14} />
+              </button>
+            )}
           </div>
         )}
       </div>

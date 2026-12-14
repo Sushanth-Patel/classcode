@@ -1,13 +1,15 @@
-import { Code2, Home, Lock, RefreshCw, Send } from 'lucide-react';
+import { Code2, Home, LogIn, LogOut, Send, ShieldCheck, UserPlus } from 'lucide-react';
 import type { RealtimeState } from '../types';
 
-export type AppRoute = 'visitor' | 'submit' | 'admin';
+export type AppRoute = 'visitor' | 'login' | 'register' | 'submit' | 'admin';
 
 interface HeaderProps {
   route: AppRoute;
   onNavigate: (route: AppRoute) => void;
   realtimeState?: RealtimeState;
-  onRefresh?: () => void;
+  isAuthenticated: boolean;
+  isAdmin: boolean;
+  onSignOut: () => void;
 }
 
 const STATUS_LABELS: Record<RealtimeState, string> = {
@@ -21,7 +23,9 @@ export function Header({
   route,
   onNavigate,
   realtimeState,
-  onRefresh,
+  isAuthenticated,
+  isAdmin,
+  onSignOut,
 }: HeaderProps) {
   return (
     <header className="top-header">
@@ -44,23 +48,11 @@ export function Header({
           {realtimeState && (
             <span
               className={`status-pill ${realtimeState === 'live' ? 'live' : ''}`}
-              title="Live database subscription status"
+              title="Automatically synced in real time"
             >
               <span className="status-dot" />
               <span>{STATUS_LABELS[realtimeState]}</span>
             </span>
-          )}
-
-          {onRefresh && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={onRefresh}
-              title="Sync latest posts"
-            >
-              <RefreshCw size={13} />
-              <span>Sync</span>
-            </button>
           )}
 
           {route !== 'visitor' && (
@@ -77,29 +69,66 @@ export function Header({
             </a>
           )}
 
-          <a
-            href="/submit/"
-            className={`btn btn-sm ${route === 'submit' ? 'btn-primary' : ''}`}
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('submit');
-            }}
-          >
-            <Send size={13} />
-            <span>Share / Request</span>
-          </a>
+          {!isAuthenticated ? (
+            <>
+              <a
+                href="/login/"
+                className={`btn btn-sm ${route === 'login' ? 'btn-primary' : ''}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('login');
+                }}
+              >
+                <LogIn size={13} />
+                <span>Login</span>
+              </a>
 
-          <a
-            href="/admin/"
-            className={`btn btn-sm ${route === 'admin' ? 'btn-primary' : ''}`}
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('admin');
-            }}
-          >
-            <Lock size={13} />
-            <span>Admin</span>
-          </a>
+              <a
+                href="/register/"
+                className={`btn btn-sm ${route === 'register' ? 'btn-primary' : ''}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('register');
+                }}
+              >
+                <UserPlus size={13} />
+                <span>Register</span>
+              </a>
+            </>
+          ) : (
+            <>
+              {isAdmin ? (
+                <a
+                  href="/admin/"
+                  className={`btn btn-sm ${route === 'admin' ? 'btn-primary' : ''}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate('admin');
+                  }}
+                >
+                  <ShieldCheck size={13} />
+                  <span>Admin Dashboard</span>
+                </a>
+              ) : (
+                <a
+                  href="/submit/"
+                  className={`btn btn-sm ${route === 'submit' ? 'btn-primary' : ''}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate('submit');
+                  }}
+                >
+                  <Send size={13} />
+                  <span>Share / Request</span>
+                </a>
+              )}
+
+              <button type="button" className="btn btn-sm" onClick={onSignOut}>
+                <LogOut size={13} />
+                <span>Sign Out</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </header>
