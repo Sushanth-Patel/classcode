@@ -150,6 +150,47 @@ export async function checkIsAdmin(userId: string): Promise<boolean> {
   return Boolean(data);
 }
 
+export async function registerUserInstant(
+  displayName: string,
+  email: string,
+  password: string,
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanName = displayName.trim() || cleanEmail.split('@')[0] || 'Member';
+
+  const res = await fetch(`${supabaseUrl}/functions/v1/register-user`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: supabaseKey,
+    },
+    body: JSON.stringify({
+      displayName: cleanName,
+      email: cleanEmail,
+      password,
+    }),
+  });
+
+  const body = (await res.json().catch(() => ({}))) as {
+    user_id?: string;
+    error?: string;
+  };
+
+  if (!res.ok) {
+    throw new Error(body.error || 'Registration failed.');
+  }
+
+  const { error: signInErr } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password,
+  });
+
+  if (signInErr) {
+    throw new Error(signInErr.message);
+  }
+}
+
 export async function signInUnified(
   identifier: string,
   password: string,

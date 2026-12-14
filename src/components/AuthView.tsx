@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { AlertCircle, CheckCircle2, LogIn, UserPlus } from 'lucide-react';
-import { isSupabaseConfigured, signInUnified, supabase } from '../lib/supabase';
+import { AlertCircle, LogIn, UserPlus } from 'lucide-react';
+import { isSupabaseConfigured, registerUserInstant, signInUnified, supabase } from '../lib/supabase';
 import { PasswordInput } from './PasswordInput';
 import { SetupNotice } from './SetupNotice';
 
@@ -16,7 +16,6 @@ export function AuthView({ initialMode = 'login', onSuccess }: AuthViewProps) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
 
   if (!isSupabaseConfigured) {
     return <SetupNotice />;
@@ -27,30 +26,11 @@ export function AuthView({ initialMode = 'login', onSuccess }: AuthViewProps) {
     if (!supabase) return;
 
     setError(null);
-    setInfo(null);
     setLoading(true);
 
     try {
       if (mode === 'register') {
-        const cleanEmail = identifier.trim();
-        const cleanName = displayName.trim() || cleanEmail.split('@')[0] || 'Member';
-        const { data, error: signUpErr } = await supabase.auth.signUp({
-          email: cleanEmail,
-          password,
-          options: {
-            data: { display_name: cleanName },
-            emailRedirectTo: `${window.location.origin}/submit/`,
-          },
-        });
-        if (signUpErr) throw signUpErr;
-        if (!data.session) {
-          setInfo(
-            'Account created! Please confirm your email from your inbox, then log in.',
-          );
-          setMode('login');
-          setPassword('');
-          return;
-        }
+        await registerUserInstant(displayName, identifier, password);
         setPassword('');
         onSuccess?.(false);
       } else {
@@ -109,13 +89,6 @@ export function AuthView({ initialMode = 'login', onSuccess }: AuthViewProps) {
         <div className="alert alert-error" role="alert">
           <AlertCircle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
           <span>{error}</span>
-        </div>
-      )}
-
-      {info && (
-        <div className="alert alert-accent" role="status">
-          <CheckCircle2 size={17} style={{ flexShrink: 0, marginTop: 2 }} />
-          <span>{info}</span>
         </div>
       )}
 
