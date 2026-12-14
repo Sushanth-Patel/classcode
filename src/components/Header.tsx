@@ -18,23 +18,22 @@ export function Header({
   onSignOut,
 }: HeaderProps) {
   return (
-    <header className="top-header">
-      <div className="header-inner">
-        <a
-          href="/"
-          className="brand"
-          onClick={(e) => {
-            e.preventDefault();
-            onNavigate('visitor');
-          }}
-        >
-          <span className="brand-mark" aria-hidden="true">
-            <Code2 size={18} />
-          </span>
-          <span>ClassCode</span>
-        </a>
+    <header className="floating-pill-header">
+      <a
+        href="/"
+        className="brand"
+        onClick={(e) => {
+          e.preventDefault();
+          onNavigate('visitor');
+        }}
+      >
+        <span className="brand-mark" aria-hidden="true">
+          <Code2 size={18} />
+        </span>
+        <span>ClassCode</span>
+      </a>
 
-        <div className="header-actions">
+      <div className="header-actions">
           {route !== 'visitor' && (
             <a
               href="/"
@@ -134,7 +133,6 @@ export function Header({
             </>
           )}
         </div>
-      </div>
     </header>
   );
 }
