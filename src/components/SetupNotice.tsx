@@ -8,19 +8,19 @@ export function SetupNotice() {
         <div>
           <strong>Supabase environment variables are not configured yet.</strong>
           <div className="muted" style={{ marginTop: 4 }}>
-            Connect a free Supabase project to enable ClassCode dispatches, approvals, and traffic monitoring.
+            Connect a free Supabase project to enable ShareClassCode dispatches, approvals, and traffic monitoring.
           </div>
         </div>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 14 }}>
         <div>
-          <strong>1. Run the SQL schema</strong> — Copy <code className="mono">supabase/schema.sql</code> into your
-          Supabase Dashboard → SQL Editor and run it.
+          <strong>1. Run the SQL schema</strong>: Copy <code className="mono">supabase/schema.sql</code> into your
+          Supabase Dashboard -&gt; SQL Editor and run it.
         </div>
         <div>
-          <strong>2. Add environment variables</strong> — Set these in <code className="mono">.env.local</code>{' '}
-          (locally) or in your Render Static Site → Environment:
+          <strong>2. Add environment variables</strong>: Set these in <code className="mono">.env.local</code>{' '}
+          (locally) or in your Render Static Site -&gt; Environment:
         </div>
         <pre className="setup-code">{`VITE_SUPABASE_URL=https://your-project-ref.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_your_key_here`}</pre>

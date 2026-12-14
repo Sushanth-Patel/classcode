@@ -58,7 +58,7 @@ export function ReaderModal({ message, onClose }: ReaderModalProps) {
               )}
               <span className="timestamp">{formatExactTime(message.created_at)}</span>
             </div>
-            <h2 className="message-title">{message.title || 'ClassCode Post'}</h2>
+            <h2 className="message-title">{message.title || 'ShareClassCode Post'}</h2>
           </div>
 
           <div className="card-actions">

@@ -1,7 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getExtension, validateImageFile } from './fileUtils';
 import { containsAbusiveLanguage } from './profanityFilter';
-import { readCookieValue, writeCookieValue } from './chatSession';
 import type {
   ChatEmoji,
   ChatMessageRow,
@@ -161,6 +160,20 @@ export async function checkIsAdmin(userId: string): Promise<boolean> {
   return Boolean(data);
 }
 
+export function getPlatformUsername(user: {
+  email?: string;
+  user_metadata?: Record<string, unknown>;
+} | null | undefined): string {
+  const metaName =
+    typeof user?.user_metadata?.display_name === 'string'
+      ? user.user_metadata.display_name.trim()
+      : '';
+  if (metaName.length >= 2) return metaName.slice(0, 60);
+  const emailPrefix = user?.email?.split('@')[0]?.trim() ?? '';
+  if (emailPrefix.length >= 2) return emailPrefix.slice(0, 60);
+  return 'Member';
+}
+
 export async function registerUserInstant(
   displayName: string,
   email: string,
@@ -168,7 +181,14 @@ export async function registerUserInstant(
 ): Promise<void> {
   if (!supabase) throw new Error('Supabase is not configured.');
   const cleanEmail = email.trim().toLowerCase();
-  const cleanName = displayName.trim() || cleanEmail.split('@')[0] || 'Member';
+  const cleanName = displayName.trim();
+
+  if (cleanName.length < 2 || cleanName.length > 60) {
+    throw new Error('Display name must be between 2 and 60 characters.');
+  }
+  if (containsAbusiveLanguage(cleanName)) {
+    throw new Error('Abusive or inappropriate words are not allowed in display names.');
+  }
 
   const res = await fetch(`${supabaseUrl}/functions/v1/register-user`, {
     method: 'POST',
@@ -515,16 +535,12 @@ export async function deleteMessage(id: number, imagePath?: string | null): Prom
 export function getOrCreateVisitorKey(): string {
   const storageKey = 'classcode_visitor_key';
   const fromSession = window.sessionStorage.getItem(storageKey);
-  const fromCookie = readCookieValue(storageKey);
   const fromLocal = window.localStorage.getItem(storageKey);
-  const existing = fromSession || fromCookie || fromLocal;
+  const existing = fromSession || fromLocal;
 
   if (existing && existing.length >= 8 && existing.length <= 80) {
     window.sessionStorage.setItem(storageKey, existing);
     window.localStorage.setItem(storageKey, existing);
-    if (fromCookie !== existing) {
-      writeCookieValue(storageKey, existing, 60 * 60 * 24 * 365);
-    }
     return existing;
   }
 
@@ -534,7 +550,6 @@ export function getOrCreateVisitorKey(): string {
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
   window.sessionStorage.setItem(storageKey, generated);
   window.localStorage.setItem(storageKey, generated);
-  writeCookieValue(storageKey, generated, 60 * 60 * 24 * 365);
   return generated;
 }
 
@@ -609,35 +624,36 @@ export async function fetchChatReactions(messageIds: number[]): Promise<ChatReac
   return (data ?? []) as ChatReactionRow[];
 }
 
-export async function sendChatMessage(
-  nickname: string,
-  body: string,
-): Promise<ChatMessageRow> {
+export async function sendChatMessage(body: string): Promise<ChatMessageRow> {
   if (!supabase) throw new Error('Supabase is not configured.');
 
-  const cleanNick = nickname.trim();
+  const { data: userData, error: userErr } = await supabase.auth.getUser();
+  if (userErr || !userData.user) {
+    throw new Error('Please log in to send chat messages.');
+  }
+
+  const cleanNick = getPlatformUsername(userData.user);
   const cleanBody = body.trim();
 
-  if (cleanNick.length < 2 || cleanNick.length > 32) {
-    throw new Error('Nickname must be between 2 and 32 characters.');
+  if (cleanNick.length < 2 || cleanNick.length > 60) {
+    throw new Error('Display name must be between 2 and 60 characters.');
   }
   if (!cleanBody || cleanBody.length > 1000) {
     throw new Error('Chat message must be between 1 and 1,000 characters.');
   }
   if (containsAbusiveLanguage(cleanNick)) {
-    throw new Error('Abusive or inappropriate words are not allowed in nicknames.');
+    throw new Error('Abusive or inappropriate words are not allowed in display names.');
   }
   if (containsAbusiveLanguage(cleanBody)) {
-    throw new Error('Please keep the chat respectful — abusive words are strictly blocked.');
+    throw new Error('Please keep the chat respectful. Abusive words are strictly blocked.');
   }
 
-  const visitorKey = getOrCreateVisitorKey();
   const { data, error } = await supabase
     .from('chat_messages')
     .insert({
+      user_id: userData.user.id,
       nickname: cleanNick,
       body: cleanBody,
-      visitor_key: visitorKey,
     })
     .select('*')
     .single();
@@ -655,11 +671,10 @@ export async function setChatReaction(
   reactorName: string,
 ): Promise<'added' | 'switched' | 'removed'> {
   if (!supabase) throw new Error('Supabase is not configured.');
-  const visitorKey = getOrCreateVisitorKey();
   const cleanName = reactorName.trim();
 
-  if (cleanName.length < 2 || cleanName.length > 32) {
-    throw new Error('Username must be between 2 and 32 characters.');
+  if (cleanName.length < 2 || cleanName.length > 60) {
+    throw new Error('Username must be between 2 and 60 characters.');
   }
   if (containsAbusiveLanguage(cleanName)) {
     throw new Error('Abusive or inappropriate words are not allowed in usernames.');
@@ -668,7 +683,6 @@ export async function setChatReaction(
   const { data, error } = await supabase.rpc('set_chat_reaction', {
     target_message_id: messageId,
     target_emoji: emoji,
-    target_visitor_key: visitorKey,
     target_reactor_name: cleanName,
   });
 

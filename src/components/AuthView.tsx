@@ -1,15 +1,23 @@
 import { useState } from 'react';
 import { AlertCircle, LogIn, UserPlus } from 'lucide-react';
+import { containsAbusiveLanguage } from '../lib/profanityFilter';
 import { isSupabaseConfigured, registerUserInstant, signInUnified, supabase } from '../lib/supabase';
 import { PasswordInput } from './PasswordInput';
 import { SetupNotice } from './SetupNotice';
 
 interface AuthViewProps {
   initialMode?: 'login' | 'register';
+  heading?: string;
+  subheading?: string;
   onSuccess?: (isAdmin: boolean) => void;
 }
 
-export function AuthView({ initialMode = 'login', onSuccess }: AuthViewProps) {
+export function AuthView({
+  initialMode = 'login',
+  heading,
+  subheading,
+  onSuccess,
+}: AuthViewProps) {
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [displayName, setDisplayName] = useState('');
   const [identifier, setIdentifier] = useState('');
@@ -30,7 +38,14 @@ export function AuthView({ initialMode = 'login', onSuccess }: AuthViewProps) {
 
     try {
       if (mode === 'register') {
-        await registerUserInstant(displayName, identifier, password);
+        const trimmedName = displayName.trim();
+        if (trimmedName.length < 2 || trimmedName.length > 60) {
+          throw new Error('Display name must be between 2 and 60 characters.');
+        }
+        if (containsAbusiveLanguage(trimmedName)) {
+          throw new Error('Abusive or inappropriate words are not allowed in display names.');
+        }
+        await registerUserInstant(trimmedName, identifier, password);
         setPassword('');
         onSuccess?.(false);
       } else {
@@ -49,12 +64,13 @@ export function AuthView({ initialMode = 'login', onSuccess }: AuthViewProps) {
     <section className="card auth-card">
       <div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
-          {mode === 'login' ? 'Login to ClassCode' : 'Register on ClassCode'}
+          {heading || (mode === 'login' ? 'Login to ShareClassCode' : 'Register on ShareClassCode')}
         </h1>
         <p className="muted" style={{ margin: '5px 0 0', fontSize: 13.5 }}>
-          {mode === 'login'
-            ? 'Sign in with your account email or admin username.'
-            : 'Create an account to submit code, data, or text for approval.'}
+          {subheading ||
+            (mode === 'login'
+              ? 'Sign in with your account email or admin username.'
+              : 'Create one account to submit posts and join Class Chat.')}
         </p>
       </div>
 
@@ -100,9 +116,10 @@ export function AuthView({ initialMode = 'login', onSuccess }: AuthViewProps) {
               id="auth-display-name"
               type="text"
               className="input"
+              minLength={2}
               maxLength={60}
               required
-              placeholder="Your name"
+              placeholder="Your username (2-60 characters)"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
             />

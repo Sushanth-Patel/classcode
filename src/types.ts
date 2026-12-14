@@ -61,9 +61,9 @@ export type ChatEmoji = (typeof CHAT_EMOJIS)[number];
 
 export interface ChatMessageRow {
   id: number;
+  user_id: string;
   nickname: string;
   body: string;
-  visitor_key: string;
   created_at: string;
 }
 
@@ -71,7 +71,7 @@ export interface ChatReactionRow {
   id: number;
   message_id: number;
   emoji: ChatEmoji;
-  visitor_key: string;
+  user_id: string;
   reactor_name: string;
   created_at: string;
 }

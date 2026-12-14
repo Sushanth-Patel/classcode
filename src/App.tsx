@@ -4,10 +4,8 @@ import { Send, ShieldAlert } from 'lucide-react';
 import { AuthView } from './components/AuthView';
 import { CodeSymbolsBg } from './components/CodeSymbolsBg';
 import { Header, type AppRoute } from './components/Header';
-import { JoinChatModal } from './components/JoinChatModal';
 import { VisitorPage } from './components/VisitorPage';
 import { useMessages } from './hooks/useMessages';
-import { getRememberedChatUser, saveRememberedChatUser } from './lib/chatSession';
 import {
   checkIsAdmin,
   deleteMessage,
@@ -57,8 +55,6 @@ export function App() {
   const [authReady, setAuthReady] = useState<boolean>(!isSupabaseConfigured);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [onlineCount, setOnlineCount] = useState<number>(0);
-  const [chatNickname, setChatNickname] = useState<string>(() => getRememberedChatUser());
-  const [joinModalOpen, setJoinModalOpen] = useState<boolean>(false);
 
   const {
     messages,
@@ -136,19 +132,7 @@ export function App() {
   }, [authReady, isAdmin, route]);
 
   useEffect(() => {
-    if (route === 'admin') {
-      document.title = 'Admin Console — ClassCode';
-    } else if (route === 'chat') {
-      document.title = 'Class Chat — ClassCode';
-    } else if (route === 'submit') {
-      document.title = 'Share & Requests — ClassCode';
-    } else if (route === 'login') {
-      document.title = 'Login — ClassCode';
-    } else if (route === 'register') {
-      document.title = 'Register — ClassCode';
-    } else {
-      document.title = 'ClassCode — Code & Text Dispatches';
-    }
+    document.title = 'ShareClassCode';
   }, [route]);
 
   useEffect(() => {
@@ -199,7 +183,7 @@ export function App() {
     await supabase.auth.signOut();
     setIsAdmin(false);
     setSession(null);
-    if (route === 'admin' || route === 'submit') {
+    if (route === 'admin' || route === 'submit' || route === 'chat') {
       navigate('visitor');
     }
   };
@@ -209,50 +193,22 @@ export function App() {
     await refresh({ silent: true });
   };
 
-  const openJoinChat = () => {
-    const remembered = chatNickname.trim() || getRememberedChatUser();
-    if (remembered) {
-      if (remembered !== chatNickname) setChatNickname(remembered);
-      navigate('chat');
-      return;
-    }
-    setJoinModalOpen(true);
-  };
-
-  const handleConfirmChatNickname = (nextNickname: string) => {
-    const saved = saveRememberedChatUser(nextNickname);
-    setChatNickname(saved);
-    setJoinModalOpen(false);
-    if (route !== 'chat') {
-      navigate('chat');
-    }
-  };
-
-  const handleCloseJoinModal = () => {
-    setJoinModalOpen(false);
-    if (route === 'chat' && !chatNickname.trim()) {
-      navigate('visitor');
-    }
-  };
-
-  const isChatModalOpen =
-    !chatNickname.trim() && (joinModalOpen || route === 'chat');
+  const showTopHeader = !(route === 'chat' && Boolean(session));
 
   return (
-    <div className={`app-shell ${route === 'chat' ? 'chat-route' : ''}`}>
+    <div className={`app-shell ${!showTopHeader ? 'chat-route' : ''}`}>
       <CodeSymbolsBg />
-      {route !== 'chat' && (
+      {showTopHeader && (
         <Header
           route={route}
           onNavigate={navigate}
-          onOpenJoinChat={openJoinChat}
           isAuthenticated={Boolean(session)}
           isAdmin={isAdmin}
           onSignOut={() => void handleSignOut()}
         />
       )}
 
-      {route === 'chat' ? (
+      {route === 'chat' && session ? (
         <Suspense
           fallback={
             <main className="main-content">
@@ -263,14 +219,29 @@ export function App() {
           }
         >
           <ChatPage
+            session={session}
             isAdmin={isAdmin}
             onlineCount={onlineCount}
-            nickname={chatNickname}
             onBackHome={() => navigate('visitor')}
           />
         </Suspense>
       ) : (
         <main className="main-content">
+          {route === 'chat' && (
+            !authReady ? (
+              <section className="card empty-state">
+                <div className="muted">Checking account session...</div>
+              </section>
+            ) : (
+              <AuthView
+                key="chat-auth"
+                initialMode="login"
+                heading="Login to Join Class Chat"
+                subheading="Sign in or register once. Your account works across posts and chat."
+              />
+            )
+          )}
+
           {route === 'visitor' && (
             <VisitorPage
               messages={messages}
@@ -371,12 +342,6 @@ export function App() {
         )}
         </main>
       )}
-
-      <JoinChatModal
-        open={isChatModalOpen}
-        onClose={handleCloseJoinModal}
-        onConfirm={handleConfirmChatNickname}
-      />
     </div>
   );
 }

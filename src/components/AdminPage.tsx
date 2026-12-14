@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   ImagePlus,
   KeyRound,
+  MessageSquare,
   Pin,
   PinOff,
   Search,
@@ -33,8 +34,10 @@ import {
 import { formatExactTime, formatRelativeTime } from '../lib/formatTime';
 import {
   changeAdminPassword,
+  deleteChatMessage,
   deleteMessage,
   fetchAdminMessagesPage,
+  fetchChatMessages,
   fetchPendingSubmissions,
   fetchTrafficStats,
   publishAdminMessage,
@@ -45,6 +48,7 @@ import {
   uploadPostImage,
 } from '../lib/supabase';
 import type {
+  ChatMessageRow,
   MessageDraft,
   MessageFormat,
   MessageRow,
@@ -119,6 +123,9 @@ export function AdminPage({
   const [rejectNote, setRejectNote] = useState('');
   const [busyRowId, setBusyRowId] = useState<number | null>(null);
   const [readerItem, setReaderItem] = useState<MessageRow | null>(null);
+  const [chatModList, setChatModList] = useState<ChatMessageRow[]>([]);
+  const [confirmChatDeleteId, setConfirmChatDeleteId] = useState<number | null>(null);
+  const [busyChatId, setBusyChatId] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -148,13 +155,15 @@ export function AdminPage({
   const loadAdminMessages = useCallback(async () => {
     setLoadingList(true);
     try {
-      const [pending, page] = await Promise.all([
+      const [pending, page, chats] = await Promise.all([
         fetchPendingSubmissions(),
         fetchAdminMessagesPage(undefined, 40),
+        fetchChatMessages(60),
       ]);
       setPendingQueue(pending);
       setAllMessages(page.items);
       setHasMore(page.hasMore);
+      setChatModList(chats.slice().reverse());
       initialAdminLoadRef.current = true;
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to load admin posts.');
@@ -187,6 +196,13 @@ export function AdminPage({
               );
             }
           }
+          void loadAdminMessages();
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'chat_messages' },
+        () => {
           void loadAdminMessages();
         },
       )
@@ -379,7 +395,7 @@ export function AdminPage({
       });
       await Promise.all([loadAdminMessages(), onRefreshPublicFeed()]);
       setActionSuccess(
-        `Approved "${row.title || row.source_filename || (row.image_url ? 'Picture' : `#${row.id}`)}" — now live on Home!`,
+        `Approved "${row.title || row.source_filename || (row.image_url ? 'Picture' : `#${row.id}`)}" - now live on Home!`,
       );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to approve submission.');
@@ -440,6 +456,21 @@ export function AdminPage({
     }
   };
 
+  const handleDeleteChat = async (id: number) => {
+    setBusyChatId(id);
+    setActionError(null);
+    try {
+      await deleteChatMessage(id);
+      setChatModList((prev) => prev.filter((c) => c.id !== id));
+      setConfirmChatDeleteId(null);
+      setActionSuccess(`Deleted chat message #${id}.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete chat message.');
+    } finally {
+      setBusyChatId(null);
+    }
+  };
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPasswordError(null);
@@ -491,7 +522,7 @@ export function AdminPage({
         <div>
           <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
             <ShieldCheck size={20} style={{ color: 'var(--accent)' }} />
-            <span>ClassCode Admin Dashboard</span>
+            <span>ShareClassCode Admin Dashboard</span>
           </h1>
           <div className="muted" style={{ fontSize: 13 }}>
             Signed in as <strong>{adminDisplay}</strong> · Publish code, text &amp; pics live, approve requests, and
@@ -977,7 +1008,7 @@ export function AdminPage({
                       {snippet && (
                         <div className="muted" style={{ fontSize: 13, marginTop: 4, wordBreak: 'break-word' }}>
                           {snippet}
-                          {row.content.length > 180 ? '…' : ''}
+                          {row.content.length > 180 ? '...' : ''}
                         </div>
                       )}
                       {row.image_url && (
@@ -1045,6 +1076,39 @@ export function AdminPage({
                         <XCircle size={13} />
                         <span>Decline</span>
                       </button>
+
+                      {confirmDeleteId === row.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            disabled={busy}
+                            onClick={() => void handleDelete(row)}
+                          >
+                            <Trash2 size={13} />
+                            <span>Confirm Delete</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-icon-sm btn-ghost"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteId(row.id)}
+                          aria-label="Delete user submission"
+                          title="Delete submission"
+                          style={{ color: 'var(--danger)' }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1204,7 +1268,7 @@ export function AdminPage({
                       {snippet && (
                         <div className="muted" style={{ fontSize: 13, marginTop: 3, wordBreak: 'break-word' }}>
                           {snippet}
-                          {msg.content.length > 140 ? '…' : ''}
+                          {msg.content.length > 140 ? '...' : ''}
                         </div>
                       )}
                     </div>
@@ -1301,6 +1365,87 @@ export function AdminPage({
             <button type="button" className="btn" disabled={loadingMore} onClick={() => void handleLoadMore()}>
               {loadingMore ? 'Loading...' : 'Load older posts'}
             </button>
+          </div>
+        )}
+      </section>
+
+      <section aria-label="Manage class chat messages">
+        <div className="section-header">
+          <h2 className="section-title">
+            <MessageSquare size={16} style={{ color: 'var(--accent)' }} />
+            <span>Class Chat Moderation</span>
+            <span className="count-pill">{chatModList.length}</span>
+          </h2>
+        </div>
+
+        {chatModList.length === 0 ? (
+          <div className="card empty-state" style={{ padding: '24px 18px' }}>
+            <div className="muted">No chat messages yet.</div>
+          </div>
+        ) : (
+          <div className="feed-list">
+            {chatModList.map((chat) => {
+              const deletingChat = busyChatId === chat.id;
+              const confirming = confirmChatDeleteId === chat.id;
+              return (
+                <div
+                  key={chat.id}
+                  className="card"
+                  style={{
+                    padding: '12px 16px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 200 }}>
+                    <div className="badge-row" style={{ marginBottom: 4 }}>
+                      <span className="badge badge-accent">@{chat.nickname}</span>
+                      <span className="timestamp">{formatExactTime(chat.created_at)}</span>
+                    </div>
+                    <div style={{ fontSize: 14, wordBreak: 'break-word' }}>{chat.body}</div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {confirming ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          disabled={deletingChat}
+                          onClick={() => void handleDeleteChat(chat.id)}
+                        >
+                          <Trash2 size={13} />
+                          <span>{deletingChat ? 'Deleting...' : 'Confirm?'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          disabled={deletingChat}
+                          onClick={() => setConfirmChatDeleteId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-icon-sm btn-ghost"
+                        disabled={deletingChat}
+                        onClick={() => setConfirmChatDeleteId(chat.id)}
+                        aria-label="Delete chat message"
+                        title="Delete chat message"
+                        style={{ color: 'var(--danger)' }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

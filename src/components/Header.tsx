@@ -5,7 +5,6 @@ export type AppRoute = 'visitor' | 'chat' | 'login' | 'register' | 'submit' | 'a
 interface HeaderProps {
   route: AppRoute;
   onNavigate: (route: AppRoute) => void;
-  onOpenJoinChat: () => void;
   isAuthenticated: boolean;
   isAdmin: boolean;
   onSignOut: () => void;
@@ -14,7 +13,6 @@ interface HeaderProps {
 export function Header({
   route,
   onNavigate,
-  onOpenJoinChat,
   isAuthenticated,
   isAdmin,
   onSignOut,
@@ -33,7 +31,7 @@ export function Header({
           <span className="brand-mark" aria-hidden="true">
             <Code2 size={18} />
           </span>
-          <span>ClassCode</span>
+          <span>ShareClassCode</span>
         </a>
 
         <div className="header-actions">
@@ -51,14 +49,17 @@ export function Header({
             </a>
           )}
 
-          <button
-            type="button"
+          <a
+            href="/chat/"
             className="btn btn-sm btn-chat-nav"
-            onClick={onOpenJoinChat}
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('chat');
+            }}
           >
             <MessageCircle size={13} />
             <span>Join Chat</span>
-          </button>
+          </a>
 
           {!isAuthenticated ? (
             <>

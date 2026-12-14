@@ -235,7 +235,7 @@ export function SubmitPage({
       } else {
         await submitUserRequest(nextDraft, session.user.id, userDisplayName);
         setActionSuccess(
-          'Submitted! The admin has been notified — your post goes live on Home once approved.',
+          'Submitted! The admin has been notified and your post will go live on Home once approved.',
         );
       }
       setDraft(EMPTY_SUBMISSION);

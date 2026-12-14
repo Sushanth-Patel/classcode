@@ -34,9 +34,9 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    if (!cleanName || cleanName.length > 60) {
+    if (!cleanName || cleanName.length < 2 || cleanName.length > 60) {
       return new Response(
-        JSON.stringify({ error: "Display name must be between 1 and 60 characters." }),
+        JSON.stringify({ error: "Display name must be between 2 and 60 characters." }),
         {
           status: 400,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -69,6 +69,20 @@ Deno.serve(async (req: Request) => {
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+
+    const { data: hasAbuse } = await supabaseAdmin.rpc("contains_abusive_language", {
+      input_text: cleanName,
+    });
+
+    if (hasAbuse) {
+      return new Response(
+        JSON.stringify({ error: "Abusive or inappropriate words are not allowed in display names." }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
 
     // Create user directly as confirmed so no confirmation email is sent (avoids Free Tier SMTP rate limit).
     const { data, error } = await supabaseAdmin.auth.admin.createUser({

@@ -94,7 +94,7 @@ export function TrafficMonitor({
           <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Activity size={13} /> Today&apos;s Visits
           </div>
-          <div className="stat-value">{stats ? stats.today_visits.toLocaleString() : '—'}</div>
+          <div className="stat-value">{loading && !stats ? '...' : stats ? stats.today_visits.toLocaleString() : '0'}</div>
           <div className="stat-sub">
             {stats ? `${stats.today_unique.toLocaleString()} unique visitors` : 'UTC day'}
           </div>
@@ -104,7 +104,7 @@ export function TrafficMonitor({
           <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <CalendarDays size={13} /> Monthly Visits
           </div>
-          <div className="stat-value">{stats ? stats.month_visits.toLocaleString() : '—'}</div>
+          <div className="stat-value">{loading && !stats ? '...' : stats ? stats.month_visits.toLocaleString() : '0'}</div>
           <div className="stat-sub">
             {stats ? `${stats.month_unique.toLocaleString()} unique this month` : 'Current UTC month'}
           </div>
@@ -114,7 +114,7 @@ export function TrafficMonitor({
           <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Users size={13} /> Total Visits
           </div>
-          <div className="stat-value">{stats ? stats.total_visits.toLocaleString() : '—'}</div>
+          <div className="stat-value">{loading && !stats ? '...' : stats ? stats.total_visits.toLocaleString() : '0'}</div>
           <div className="stat-sub">
             {stats ? `${stats.total_unique.toLocaleString()} unique all-time` : 'Recorded in Postgres'}
           </div>

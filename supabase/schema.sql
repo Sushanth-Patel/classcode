@@ -639,14 +639,17 @@ grant execute on function public.contains_abusive_language(text) to anon, authen
 
 create table if not exists public.chat_messages (
   id bigint generated always as identity primary key,
-  nickname text not null constraint chat_messages_nickname_len check (char_length(trim(nickname)) between 2 and 32),
+  user_id uuid not null references auth.users(id) on delete cascade default auth.uid(),
+  nickname text not null constraint chat_messages_nickname_len check (char_length(trim(nickname)) between 2 and 60),
   body text not null constraint chat_messages_body_len check (char_length(trim(body)) between 1 and 1000),
-  visitor_key text not null constraint chat_messages_visitor_len check (char_length(visitor_key) between 8 and 80),
   created_at timestamptz not null default now()
 );
 
 create index if not exists chat_messages_id_desc_idx
   on public.chat_messages (id desc);
+
+create index if not exists chat_messages_user_id_idx
+  on public.chat_messages (user_id);
 
 create or replace function public.enforce_chat_moderation()
 returns trigger
@@ -658,8 +661,13 @@ begin
   new.nickname := trim(new.nickname);
   new.body := trim(new.body);
 
+  if char_length(new.nickname) < 2 or char_length(new.nickname) > 60 then
+    raise exception 'Display name must be between 2 and 60 characters.'
+      using errcode = '22023';
+  end if;
+
   if public.contains_abusive_language(new.nickname) or public.contains_abusive_language(new.body) then
-    raise exception 'Abusive or inappropriate words are not allowed in ClassCode chat.'
+    raise exception 'Abusive or inappropriate words are not allowed in chat.'
       using errcode = '22023';
   end if;
 
@@ -673,28 +681,29 @@ create trigger check_chat_messages_moderation
   for each row
   execute function public.enforce_chat_moderation();
 
-grant select, insert on table public.chat_messages to anon, authenticated;
-grant delete on table public.chat_messages to authenticated;
-grant usage, select on sequence public.chat_messages_id_seq to anon, authenticated;
+revoke all on table public.chat_messages from public, anon, authenticated;
+grant select, insert, delete on table public.chat_messages to authenticated;
+revoke all on sequence public.chat_messages_id_seq from public, anon;
+grant usage, select on sequence public.chat_messages_id_seq to authenticated;
 
 alter table public.chat_messages enable row level security;
 
-drop policy if exists "Anyone can read chat messages" on public.chat_messages;
-create policy "Anyone can read chat messages"
+drop policy if exists "Authenticated users can read chat messages" on public.chat_messages;
+create policy "Authenticated users can read chat messages"
   on public.chat_messages
   for select
-  to anon, authenticated
+  to authenticated
   using (true);
 
-drop policy if exists "Anyone can post respectful chat messages" on public.chat_messages;
-create policy "Anyone can post respectful chat messages"
+drop policy if exists "Authenticated users can post respectful chat messages" on public.chat_messages;
+create policy "Authenticated users can post respectful chat messages"
   on public.chat_messages
   for insert
-  to anon, authenticated
+  to authenticated
   with check (
-    char_length(trim(nickname)) between 2 and 32
+    (select auth.uid()) = user_id
+    and char_length(trim(nickname)) between 2 and 60
     and char_length(trim(body)) between 1 and 1000
-    and char_length(visitor_key) between 8 and 80
   );
 
 drop policy if exists "Only admin can delete chat messages" on public.chat_messages;
@@ -713,10 +722,10 @@ create table if not exists public.chat_reactions (
   id bigint generated always as identity primary key,
   message_id bigint not null references public.chat_messages(id) on delete cascade,
   emoji text not null constraint chat_reactions_emoji_check check (emoji in ('👍', '❤️', '🔥', '👏', '😂', '💡')),
-  visitor_key text not null constraint chat_reactions_visitor_len check (char_length(visitor_key) between 8 and 80),
-  reactor_name text not null constraint chat_reactions_reactor_len check (char_length(trim(reactor_name)) between 2 and 32),
+  user_id uuid not null references auth.users(id) on delete cascade default auth.uid(),
+  reactor_name text not null constraint chat_reactions_reactor_len check (char_length(trim(reactor_name)) between 2 and 60),
   created_at timestamptz not null default now(),
-  constraint chat_reactions_one_per_visitor unique (message_id, visitor_key)
+  constraint chat_reactions_one_per_user unique (message_id, user_id)
 );
 
 create index if not exists chat_reactions_message_id_idx
@@ -724,6 +733,9 @@ create index if not exists chat_reactions_message_id_idx
 
 create index if not exists chat_reactions_order_idx
   on public.chat_reactions (message_id, created_at asc, id asc);
+
+create index if not exists chat_reactions_user_id_idx
+  on public.chat_reactions (user_id);
 
 create or replace function public.enforce_chat_reaction_moderation()
 returns trigger
@@ -733,8 +745,8 @@ set search_path = ''
 as $trg$
 begin
   new.reactor_name := trim(new.reactor_name);
-  if char_length(new.reactor_name) < 2 or char_length(new.reactor_name) > 32 then
-    raise exception 'Reaction name must be between 2 and 32 characters.'
+  if char_length(new.reactor_name) < 2 or char_length(new.reactor_name) > 60 then
+    raise exception 'Reaction name must be between 2 and 60 characters.'
       using errcode = '22023';
   end if;
   if public.contains_abusive_language(new.reactor_name) then
@@ -751,42 +763,47 @@ create trigger check_chat_reactions_moderation
   for each row
   execute function public.enforce_chat_reaction_moderation();
 
-grant select, insert, delete on table public.chat_reactions to anon, authenticated;
-grant usage, select on sequence public.chat_reactions_id_seq to anon, authenticated;
+revoke all on table public.chat_reactions from public, anon, authenticated;
+grant select, insert, delete on table public.chat_reactions to authenticated;
+revoke all on sequence public.chat_reactions_id_seq from public, anon;
+grant usage, select on sequence public.chat_reactions_id_seq to authenticated;
 
 alter table public.chat_reactions enable row level security;
 
-drop policy if exists "Anyone can read chat reactions" on public.chat_reactions;
-create policy "Anyone can read chat reactions"
+drop policy if exists "Authenticated users can read chat reactions" on public.chat_reactions;
+create policy "Authenticated users can read chat reactions"
   on public.chat_reactions
   for select
-  to anon, authenticated
+  to authenticated
   using (true);
 
-drop policy if exists "Anyone can add chat reactions" on public.chat_reactions;
-create policy "Anyone can add chat reactions"
+drop policy if exists "Authenticated users can add chat reactions" on public.chat_reactions;
+create policy "Authenticated users can add chat reactions"
   on public.chat_reactions
   for insert
-  to anon, authenticated
+  to authenticated
   with check (
-    emoji in ('👍', '❤️', '🔥', '👏', '😂', '💡')
-    and char_length(visitor_key) between 8 and 80
-    and char_length(trim(reactor_name)) between 2 and 32
+    (select auth.uid()) = user_id
+    and emoji in ('👍', '❤️', '🔥', '👏', '😂', '💡')
+    and char_length(trim(reactor_name)) between 2 and 60
   );
 
-drop policy if exists "Anyone can remove own chat reactions" on public.chat_reactions;
-create policy "Anyone can remove own chat reactions"
+drop policy if exists "Users or admin can remove chat reactions" on public.chat_reactions;
+create policy "Users or admin can remove chat reactions"
   on public.chat_reactions
   for delete
-  to anon, authenticated
+  to authenticated
   using (
-    char_length(visitor_key) between 8 and 80
+    (select auth.uid()) = user_id
+    or exists (
+      select 1 from public.admin_users a
+      where a.user_id = (select auth.uid())
+    )
   );
 
 create or replace function public.set_chat_reaction(
   target_message_id bigint,
   target_emoji text,
-  target_visitor_key text,
   target_reactor_name text
 )
 returns text
@@ -795,17 +812,18 @@ security invoker
 set search_path = ''
 as $fn$
 declare
+  v_user_id uuid := (select auth.uid());
   v_existing_emoji text;
   v_clean_name text := trim(coalesce(target_reactor_name, ''));
 begin
+  if v_user_id is null then
+    raise exception 'Login required to react in chat.' using errcode = '42501';
+  end if;
   if target_emoji not in ('👍', '❤️', '🔥', '👏', '😂', '💡') then
     raise exception 'Invalid emoji reaction.' using errcode = '22023';
   end if;
-  if char_length(coalesce(target_visitor_key, '')) < 8 or char_length(target_visitor_key) > 80 then
-    raise exception 'Invalid visitor key.' using errcode = '22023';
-  end if;
-  if char_length(v_clean_name) < 2 or char_length(v_clean_name) > 32 then
-    raise exception 'Username must be between 2 and 32 characters.' using errcode = '22023';
+  if char_length(v_clean_name) < 2 or char_length(v_clean_name) > 60 then
+    raise exception 'Username must be between 2 and 60 characters.' using errcode = '22023';
   end if;
   if public.contains_abusive_language(v_clean_name) then
     raise exception 'Abusive or inappropriate words are not allowed.' using errcode = '22023';
@@ -814,24 +832,25 @@ begin
   select emoji into v_existing_emoji
   from public.chat_reactions
   where message_id = target_message_id
-    and visitor_key = target_visitor_key;
+    and user_id = v_user_id;
 
   delete from public.chat_reactions
   where message_id = target_message_id
-    and visitor_key = target_visitor_key;
+    and user_id = v_user_id;
 
   if v_existing_emoji is not null and v_existing_emoji = target_emoji then
     return 'removed';
   end if;
 
-  insert into public.chat_reactions (message_id, emoji, visitor_key, reactor_name)
-  values (target_message_id, target_emoji, target_visitor_key, v_clean_name);
+  insert into public.chat_reactions (message_id, emoji, user_id, reactor_name)
+  values (target_message_id, target_emoji, v_user_id, v_clean_name);
 
   return case when v_existing_emoji is null then 'added' else 'switched' end;
 end;
 $fn$;
 
-grant execute on function public.set_chat_reaction(bigint, text, text, text) to anon, authenticated;
+revoke all on function public.set_chat_reaction(bigint, text, text) from public, anon;
+grant execute on function public.set_chat_reaction(bigint, text, text) to authenticated;
 
 alter table public.chat_messages replica identity full;
 alter table public.chat_reactions replica identity full;

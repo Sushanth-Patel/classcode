@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
 import {
   AlertCircle,
   ArrowLeft,
@@ -16,7 +17,7 @@ import {
   deleteChatMessage,
   fetchChatMessages,
   fetchChatReactions,
-  getOrCreateVisitorKey,
+  getPlatformUsername,
   isSupabaseConfigured,
   sendChatMessage,
   setChatReaction,
@@ -31,9 +32,9 @@ import {
 import { SetupNotice } from './SetupNotice';
 
 interface ChatPageProps {
+  session: Session;
   isAdmin: boolean;
   onlineCount: number;
-  nickname: string;
   onBackHome: () => void;
 }
 
@@ -109,9 +110,9 @@ interface EmojiReactionGroup {
 }
 
 export function ChatPage({
+  session,
   isAdmin,
   onlineCount,
-  nickname,
   onBackHome,
 }: ChatPageProps) {
   const [messages, setMessages] = useState<ChatMessageRow[]>([]);
@@ -121,14 +122,15 @@ export function ChatPage({
   const [cursorPos, setCursorPos] = useState(0);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [openPickerForId, setOpenPickerForId] = useState<number | null>(null);
+  const [openPicker, setOpenPicker] = useState<{
+    id: number;
+    placement: 'top' | 'bottom';
+  } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
-  const myVisitorKey = useMemo(() => {
-    if (typeof window === 'undefined') return '';
-    return getOrCreateVisitorKey();
-  }, []);
+  const myUserId = session.user.id;
+  const displayName = useMemo(() => getPlatformUsername(session.user), [session.user]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -210,7 +212,7 @@ export function ChatPage({
             setReactions((prev) => {
               const filtered = prev.filter(
                 (r) =>
-                  !(r.message_id === added.message_id && r.visitor_key === added.visitor_key) &&
+                  !(r.message_id === added.message_id && r.user_id === added.user_id) &&
                   r.id !== added.id,
               );
               return [...filtered, added];
@@ -248,14 +250,14 @@ export function ChatPage({
   }, [confirmDeleteId]);
 
   useEffect(() => {
-    if (openPickerForId === null) return;
+    if (openPicker === null) return;
     const closePicker = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('.wa-reaction-anchor')) return;
-      setOpenPickerForId(null);
+      setOpenPicker(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenPickerForId(null);
+      if (e.key === 'Escape') setOpenPicker(null);
     };
     window.addEventListener('click', closePicker);
     window.addEventListener('keydown', onKeyDown);
@@ -263,11 +265,11 @@ export function ChatPage({
       window.removeEventListener('click', closePicker);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [openPickerForId]);
+  }, [openPicker]);
 
   const participantNames = useMemo(() => {
     const names = new Set<string>();
-    if (nickname.trim()) names.add(nickname.trim());
+    if (displayName) names.add(displayName);
     for (let i = messages.length - 1; i >= 0; i--) {
       const n = messages[i].nickname.trim();
       if (n) names.add(n);
@@ -277,7 +279,7 @@ export function ChatPage({
       if (n) names.add(n);
     }
     return Array.from(names);
-  }, [messages, reactions, nickname]);
+  }, [messages, reactions, displayName]);
 
   const activeMention = useMemo(
     () => getActiveMentionAtCursor(body, cursorPos),
@@ -310,7 +312,7 @@ export function ChatPage({
         summary.set(r.message_id, entry);
       }
 
-      const isMine = r.visitor_key === myVisitorKey;
+      const isMine = r.user_id === myUserId;
       if (isMine) {
         entry.myEmoji = r.emoji;
       }
@@ -322,13 +324,13 @@ export function ChatPage({
       }
 
       group.reactors.push({
-        name: r.reactor_name?.trim() || 'Visitor',
+        name: r.reactor_name?.trim() || 'Member',
         mine: isMine,
       });
     }
 
     return summary;
-  }, [reactions, myVisitorKey]);
+  }, [reactions, myUserId]);
 
   const resizeTextarea = (el: HTMLTextAreaElement | null) => {
     if (!el) return;
@@ -381,13 +383,27 @@ export function ChatPage({
     });
   };
 
+  const toggleReactionPicker = (msgId: number, buttonEl: HTMLButtonElement) => {
+    if (openPicker?.id === msgId) {
+      setOpenPicker(null);
+      return;
+    }
+    const containerTop = scrollRef.current?.getBoundingClientRect().top ?? 0;
+    const btnTop = buttonEl.getBoundingClientRect().top;
+    const headroom = btnTop - containerTop;
+    setOpenPicker({
+      id: msgId,
+      placement: headroom < 68 ? 'bottom' : 'top',
+    });
+  };
+
   const submitMessage = async () => {
     setError(null);
-    if (!nickname.trim() || !body.trim() || sending) return;
+    if (!body.trim() || sending) return;
 
     setSending(true);
     try {
-      const inserted = await sendChatMessage(nickname, body);
+      const inserted = await sendChatMessage(body);
       setBody('');
       setCursorPos(0);
       if (textareaRef.current) {
@@ -405,13 +421,11 @@ export function ChatPage({
   const handleSelectReaction = async (messageId: number, emoji: ChatEmoji) => {
     setError(null);
     const currentEmoji = reactionSummaryByMessage.get(messageId)?.myEmoji ?? null;
-    setOpenPickerForId(null);
-
-    if (!nickname.trim()) return;
+    setOpenPicker(null);
 
     setReactions((prev) => {
       const withoutMine = prev.filter(
-        (r) => !(r.message_id === messageId && r.visitor_key === myVisitorKey),
+        (r) => !(r.message_id === messageId && r.user_id === myUserId),
       );
       if (currentEmoji === emoji) {
         return withoutMine;
@@ -420,15 +434,15 @@ export function ChatPage({
         id: Date.now(),
         message_id: messageId,
         emoji,
-        visitor_key: myVisitorKey,
-        reactor_name: nickname.trim(),
+        user_id: myUserId,
+        reactor_name: displayName,
         created_at: new Date().toISOString(),
       };
       return [...withoutMine, optimistic];
     });
 
     try {
-      await setChatReaction(messageId, emoji, nickname);
+      await setChatReaction(messageId, emoji, displayName);
       await loadChat({ silent: true });
     } catch (err) {
       await loadChat({ silent: true });
@@ -489,15 +503,13 @@ export function ChatPage({
             </div>
           </div>
 
-          {nickname && (
-            <div
-              className="wa-user-badge"
-              title="Signed into chat for this browser session"
-            >
-              <User size={13} />
-              <span className="wa-nick-text">{nickname}</span>
-            </div>
-          )}
+          <div
+            className="wa-user-badge"
+            title="Signed in with your platform account"
+          >
+            <User size={13} />
+            <span className="wa-nick-text">{displayName}</span>
+          </div>
         </header>
 
         <div
@@ -513,20 +525,19 @@ export function ChatPage({
             <div className="wa-empty-note">Loading messages...</div>
           ) : messages.length === 0 ? (
             <div className="wa-empty-note">
-              No messages yet — say hello to start the chat!
+              No messages yet. Say hello to start the chat!
             </div>
           ) : (
             messages.map((msg, idx) => {
               const prevMsg = idx > 0 ? messages[idx - 1] : null;
-              const isMine = msg.visitor_key === myVisitorKey;
+              const isMine = msg.user_id === myUserId;
               const isGroupedWithPrev =
-                Boolean(prevMsg) &&
-                prevMsg!.visitor_key === msg.visitor_key &&
-                prevMsg!.nickname === msg.nickname;
+                Boolean(prevMsg) && prevMsg!.user_id === msg.user_id;
 
               const reactionSummary = reactionSummaryByMessage.get(msg.id);
               const reactionGroups = reactionSummary?.groups ?? [];
               const myEmoji = reactionSummary?.myEmoji ?? null;
+              const pickerOpenHere = openPicker?.id === msg.id;
 
               return (
                 <div
@@ -610,8 +621,13 @@ export function ChatPage({
                       )}
                     </div>
 
-                    {openPickerForId === msg.id && (
-                      <div className="wa-reaction-picker" role="menu">
+                    {pickerOpenHere && (
+                      <div
+                        className={`wa-reaction-picker ${
+                          openPicker.placement === 'bottom' ? 'below' : 'above'
+                        }`}
+                        role="menu"
+                      >
                         {CHAT_EMOJIS.map((emoji) => (
                           <button
                             key={emoji}
@@ -629,9 +645,7 @@ export function ChatPage({
                       <button
                         type="button"
                         className="wa-act-btn"
-                        onClick={() =>
-                          setOpenPickerForId((prev) => (prev === msg.id ? null : msg.id))
-                        }
+                        onClick={(e) => toggleReactionPicker(msg.id, e.currentTarget)}
                         aria-label="React to message"
                         title="React (one per person)"
                       >
@@ -733,8 +747,7 @@ export function ChatPage({
                 rows={1}
                 className="wa-textarea"
                 maxLength={1000}
-                disabled={!nickname.trim()}
-                placeholder={`Message as @${nickname || 'Visitor'} (type @ to tag)...`}
+                placeholder={`Message as @${displayName} (type @ to tag)...`}
                 value={body}
                 onChange={(e) => {
                   setBody(e.target.value);
@@ -756,7 +769,7 @@ export function ChatPage({
             <button
               type="submit"
               className="wa-send-btn"
-              disabled={sending || !body.trim() || !nickname.trim()}
+              disabled={sending || !body.trim()}
               aria-label="Send message"
               title="Send"
             >
