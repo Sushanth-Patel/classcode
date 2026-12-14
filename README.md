@@ -1,39 +1,36 @@
-# Text Viewer — Live Admin Dispatches for Render Static Sites
+# CodeShare — Live Code & Text Sharing on Render Static Sites + Supabase
 
-A lightweight, real-time **Text Viewer** built for **Render Static Sites** + **Supabase**.  
-An admin can send messages or upload text/code files at `/admin/`, and visitors at `/` see every update live **without redeploying Render** and without refreshing the browser.
+**CodeShare** is a real-time code, data, and text sharing web app built for **Render Static Sites** + **Supabase**.  
+A single admin can publish immediately and moderate community requests, while anyone can register an account, submit code or text for admin approval, and view approved posts live on the home page with **zero Render redeploys**.
 
 ## Features
 
-- **Zero Render Redeploys for New Text**: Messages are stored in Supabase Postgres and pushed live via Supabase Realtime (`postgres_changes`).
-- **No Free-Tier Server Sleep**: Deployed as a **Render Static Site** (`runtime: static`), so there is no Node/Python server spin-down delay.
-- **Spotlight + Message History Feed**: Features either a pinned notice or the latest message prominently at the top, plus a searchable, filterable history feed with cursor pagination.
-- **Rich Text, Markdown, & Code**: Renders GitHub-Flavored Markdown (sanitized with DOMPurify), plain text, and syntax-highlighted code blocks with per-block copy buttons and file downloads.
-- **File Upload & Drag-and-Drop**: Admins can drag and drop `.txt`, `.md`, `.json`, `.csv`, `.log`, `.py`, `.ts`, `.sql`, and other text files directly into the composer.
-- **Locked-Down Admin Security**: Only authenticated users listed in `public.admin_users` can insert, edit, pin, or delete messages (enforced by Postgres Row-Level Security).
+- **Single Admin + Approval Workflow**:
+  - **Only the single admin** (enforced by a singleton unique index in `public.admin_users`) can publish directly to the home page, approve/decline requests, pin to spotlight, and edit or delete **any** post (both admin posts and user-submitted posts).
+  - **Registered Users** (`/submit/`) can create an account, upload or write code/text/data, edit/withdraw pending submissions, and watch their request status update live from *Pending* → *Approved* or *Declined*.
+- **Admin Traffic Monitor (`/admin/`)**:
+  - Real-time KPI summary (Today's Visits, Monthly Visits, Total Visits, Pending Approvals) and interactive **Daily (14d / 30d)** & **Monthly (12m)** bar charts backed by `public.page_visits` and `public.get_traffic_stats`.
+- **Warm `#FBF5EE` Code-Pattern Theme**:
+  - Uses `#FBF5EE` (`rgb(251, 245, 238)`) with delicate monospace code symbols scattered across the background and crisp elevated reading cards.
+- **Rich Markdown, Code Highlighting & File Uploads**:
+  - Supports GFM Markdown (DOMPurify-sanitized), Plain Text, and syntax-highlighted Code blocks, plus drag-and-drop file uploads (`.txt`, `.md`, `.json`, `.py`, `.ts`, `.sql`, etc.), one-click copy, and file downloads.
+- **Live Auto-Updates & Zero Server Sleep**:
+  - Deployed as a free **Render Static Site** with Supabase Realtime `postgres_changes`.
 
 ---
 
 ## 1. Set Up Supabase (Free Tier)
 
-1. Create a free project at [supabase.com](https://supabase.com).
-2. Open **SQL Editor** in your Supabase Dashboard and run the entire contents of [`supabase/schema.sql`](supabase/schema.sql).
-   - Creates `public.messages` and `public.admin_users`
-   - Enables Row-Level Security (public read-only, admin-only write)
-   - Adds `public.messages` to the `supabase_realtime` publication
-3. Create your admin user:
-   - Go to **Authentication → Users → Add user → Create new user** and enter your admin email and password (check *Auto Confirm User*).
-   - *(Recommended)* Go to **Authentication → Sign In / Providers** and disable **Allow new users to sign up** if only you need accounts.
-4. Authorize that user as admin in **SQL Editor**:
+1. Run [`supabase/schema.sql`](supabase/schema.sql) in your Supabase **SQL Editor**.
+2. Create your single admin user under **Authentication → Users → Add user → Create new user** (enable *Auto Confirm User*).
+3. Authorize that single admin in **SQL Editor** (only 1 row is allowed):
    ```sql
    insert into public.admin_users (user_id, label)
    select id, email from auth.users
    where email = 'your-admin@example.com'
-   on conflict (user_id) do nothing;
+   on conflict do nothing;
    ```
-5. Copy your credentials from **Project Settings → Data API / API Keys**:
-   - **Project URL** (`https://xxxxx.supabase.co`)
-   - **Publishable Key** (`sb_publishable_...`, or legacy `anon` public key — **never** use `service_role` or `sb_secret_...` in frontend env vars)
+4. Ensure public signups remain enabled under **Authentication → Sign In / Providers** so contributors can register at `/submit/`. *(Optional: disable "Confirm email" on Email provider if you don't want new users blocked by Supabase free-tier email limits.)*
 
 ---
 
@@ -42,41 +39,23 @@ An admin can send messages or upload text/code files at `/admin/`, and visitors 
 ```bash
 npm install
 cp .env.example .env.local
-# Fill in VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in .env.local
+# Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in .env.local
 npm run dev
 ```
 
-- Visitor page: `http://localhost:5173/`
-- Admin console: `http://localhost:5173/admin/`
+- Home feed: `http://localhost:5173/`
+- Register & Request Share: `http://localhost:5173/submit/`
+- Admin Dashboard: `http://localhost:5173/admin/`
 
 ---
 
-## 3. Deploy to Render (Static Site)
+## 3. Deploy on Render (Static Site)
 
-### Option A: Render Blueprint (`render.yaml`)
-
-1. Push this folder to a GitHub/GitLab repository.
-2. In Render Dashboard, click **New + → Blueprint** and select your repo.
-3. Render reads [`render.yaml`](render.yaml) automatically. When prompted for environment variables, enter:
+1. Push to GitHub and deploy as a **Render Static Site** (`npm ci && npm run build`, publish directory `dist`, or via [`render.yaml`](render.yaml)).
+2. Add environment variables in Render:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_PUBLISHABLE_KEY`
-4. Deploy.
-
-### Option B: Manual Static Site in Render Dashboard
-
-1. Click **New + → Static Site** and connect your repository.
-2. Configure:
-   - **Build Command**: `npm ci && npm run build`
-   - **Publish Directory**: `dist`
-3. Under **Environment**, add:
-   - `VITE_SUPABASE_URL` = your Supabase URL
-   - `VITE_SUPABASE_PUBLISHABLE_KEY` = your Supabase Publishable Key
-4. *(Optional)* Under **Redirects/Rewrites**, add `/*` → `/index.html` (`Rewrite`). Even without a rewrite rule, `/admin/` works directly because `dist/admin/index.html` is generated at build time.
-
----
-
-## Usage
-
-1. Visit `https://your-site.onrender.com/admin/` and sign in with your Supabase admin email & password.
-2. Type a message, paste Markdown/code, or drag-and-drop any text file into the editor and click **Publish Live**.
-3. Open `https://your-site.onrender.com/` in another tab — the message appears in the Spotlight immediately with no page reload and no Render redeploy.
+3. Optional Redirect/Rewrite rules in Render:
+   - `/admin` → `/admin/` (`Redirect`)
+   - `/submit` → `/submit/` (`Redirect`)
+   - `/*` → `/index.html` (`Rewrite`)

@@ -1,15 +1,16 @@
--- Text Viewer — Supabase Schema, RLS Policies, and Realtime Configuration
--- Run this once in your Supabase Dashboard -> SQL Editor.
--- Safe to re-run (idempotent).
+-- CodeShare — Supabase Schema, Single-Admin Approval Workflow, Traffic Monitor & Realtime
+-- Run this in your Supabase Dashboard -> SQL Editor (idempotent).
 
--- 1. Admin allowlist table
--- Only users listed here can publish, edit, pin, or delete messages.
--- Public signups (even if enabled in Auth settings) cannot write to this table.
+-- 1. Single-admin allowlist table
+-- Enforces at most ONE admin user via unique index on ((true)).
 create table if not exists public.admin_users (
   user_id uuid primary key references auth.users(id) on delete cascade,
   label text,
   created_at timestamptz not null default now()
 );
+
+create unique index if not exists admin_users_single_admin_idx
+  on public.admin_users ((true));
 
 alter table public.admin_users enable row level security;
 
@@ -23,7 +24,7 @@ create policy "Admins can view own admin record"
   to authenticated
   using ((select auth.uid()) = user_id);
 
--- 2. Messages table
+-- 2. Messages / shared code & text table
 create table if not exists public.messages (
   id bigint generated always as identity primary key,
   title text constraint messages_title_length check (title is null or char_length(title) <= 200),
@@ -31,21 +32,80 @@ create table if not exists public.messages (
   format text not null default 'markdown' constraint messages_format_check check (format in ('markdown', 'plain', 'code')),
   source_filename text constraint messages_filename_length check (source_filename is null or char_length(source_filename) <= 255),
   is_pinned boolean not null default false,
+  status text not null default 'pending' constraint messages_status_check check (status in ('pending', 'approved', 'rejected')),
+  is_admin_post boolean not null default false,
   author_id uuid references auth.users(id) on delete set null default auth.uid(),
+  author_name text constraint messages_author_name_length check (author_name is null or char_length(author_name) <= 120),
+  admin_note text constraint messages_admin_note_length check (admin_note is null or char_length(admin_note) <= 500),
+  reviewed_at timestamptz,
+  reviewed_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
--- Indexes for feed ordering, pinned spotlight lookup, and author FK
+-- Upgrade path if messages already existed from an earlier version
+alter table public.messages add column if not exists status text not null default 'approved';
+alter table public.messages add column if not exists is_admin_post boolean not null default true;
+alter table public.messages add column if not exists author_name text;
+alter table public.messages add column if not exists admin_note text;
+alter table public.messages add column if not exists reviewed_at timestamptz;
+alter table public.messages add column if not exists reviewed_by uuid references auth.users(id) on delete set null;
+
+-- Ensure new inserts default to 'pending' and false unless explicitly set by admin
+alter table public.messages alter column status set default 'pending';
+alter table public.messages alter column is_admin_post set default false;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'messages_status_check'
+      and conrelid = 'public.messages'::regclass
+  ) then
+    alter table public.messages
+      add constraint messages_status_check check (status in ('pending', 'approved', 'rejected'));
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'messages_author_name_length'
+      and conrelid = 'public.messages'::regclass
+  ) then
+    alter table public.messages
+      add constraint messages_author_name_length check (author_name is null or char_length(author_name) <= 120);
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'messages_admin_note_length'
+      and conrelid = 'public.messages'::regclass
+  ) then
+    alter table public.messages
+      add constraint messages_admin_note_length check (admin_note is null or char_length(admin_note) <= 500);
+  end if;
+end $$;
+
+-- Indexes for feed ordering, pending queue, pinned spotlight, and FKs
 create index if not exists messages_feed_order_idx
   on public.messages (created_at desc, id desc);
 
+create index if not exists messages_approved_feed_idx
+  on public.messages (id desc)
+  where status = 'approved';
+
+create index if not exists messages_pending_queue_idx
+  on public.messages (created_at asc, id asc)
+  where status = 'pending';
+
 create index if not exists messages_pinned_idx
   on public.messages (created_at desc, id desc)
-  where is_pinned = true;
+  where is_pinned = true and status = 'approved';
 
 create index if not exists messages_author_id_idx
   on public.messages (author_id);
+
+create index if not exists messages_reviewed_by_idx
+  on public.messages (reviewed_by);
 
 -- 3. Automatic updated_at trigger
 create or replace function public.set_updated_at()
@@ -77,27 +137,53 @@ grant usage, select on sequence public.messages_id_seq to authenticated;
 alter table public.messages enable row level security;
 
 drop policy if exists "Public can read messages" on public.messages;
-create policy "Public can read messages"
+drop policy if exists "Public can read approved messages" on public.messages;
+create policy "Public can read approved messages"
   on public.messages
   for select
-  to anon, authenticated
-  using (true);
+  to anon
+  using (status = 'approved');
 
-drop policy if exists "Admins can insert messages" on public.messages;
-create policy "Admins can insert messages"
+drop policy if exists "Authenticated can read approved, own, or admin all" on public.messages;
+create policy "Authenticated can read approved, own, or admin all"
   on public.messages
-  for insert
+  for select
   to authenticated
-  with check (
-    author_id = (select auth.uid())
-    and exists (
+  using (
+    status = 'approved'
+    or author_id = (select auth.uid())
+    or exists (
       select 1 from public.admin_users a
       where a.user_id = (select auth.uid())
     )
   );
 
+drop policy if exists "Admins can insert messages" on public.messages;
+drop policy if exists "Admins or registered users can insert messages" on public.messages;
+create policy "Admins or registered users can insert messages"
+  on public.messages
+  for insert
+  to authenticated
+  with check (
+    author_id = (select auth.uid())
+    and (
+      exists (
+        select 1 from public.admin_users a
+        where a.user_id = (select auth.uid())
+      )
+      or (
+        status = 'pending'
+        and is_admin_post = false
+        and is_pinned = false
+        and reviewed_at is null
+        and reviewed_by is null
+      )
+    )
+  );
+
 drop policy if exists "Admins can update messages" on public.messages;
-create policy "Admins can update messages"
+drop policy if exists "Admins or pending authors can update messages" on public.messages;
+create policy "Admins or pending authors can update messages"
   on public.messages
   for update
   to authenticated
@@ -106,16 +192,29 @@ create policy "Admins can update messages"
       select 1 from public.admin_users a
       where a.user_id = (select auth.uid())
     )
+    or (
+      author_id = (select auth.uid())
+      and status = 'pending'
+    )
   )
   with check (
     exists (
       select 1 from public.admin_users a
       where a.user_id = (select auth.uid())
     )
+    or (
+      author_id = (select auth.uid())
+      and status = 'pending'
+      and is_admin_post = false
+      and is_pinned = false
+      and reviewed_at is null
+      and reviewed_by is null
+    )
   );
 
 drop policy if exists "Admins can delete messages" on public.messages;
-create policy "Admins can delete messages"
+drop policy if exists "Admins or pending authors can delete messages" on public.messages;
+create policy "Admins or pending authors can delete messages"
   on public.messages
   for delete
   to authenticated
@@ -124,9 +223,13 @@ create policy "Admins can delete messages"
       select 1 from public.admin_users a
       where a.user_id = (select auth.uid())
     )
+    or (
+      author_id = (select auth.uid())
+      and status = 'pending'
+    )
   );
 
--- 5. Atomic single-spotlight pin helper (SECURITY INVOKER; respects RLS)
+-- 5. Atomic single-spotlight pin helper (only approved posts can be pinned)
 create or replace function public.set_message_pin(target_id bigint, should_pin boolean)
 returns void
 language plpgsql
@@ -145,41 +248,190 @@ begin
     update public.messages
     set is_pinned = false
     where is_pinned = true and id <> target_id;
-  end if;
 
-  update public.messages
-  set is_pinned = should_pin
-  where id = target_id;
+    update public.messages
+    set is_pinned = true
+    where id = target_id and status = 'approved';
+  else
+    update public.messages
+    set is_pinned = false
+    where id = target_id;
+  end if;
 end;
 $$;
 
 revoke all on function public.set_message_pin(bigint, boolean) from public, anon;
 grant execute on function public.set_message_pin(bigint, boolean) to authenticated;
 
--- 6. Enable Realtime Postgres Changes for public.messages
+-- 6. Traffic monitoring table + aggregated daily/monthly stats RPC
+create table if not exists public.page_visits (
+  id bigint generated always as identity primary key,
+  visit_path text not null default '/' constraint page_visits_path_check check (char_length(visit_path) > 0 and char_length(visit_path) <= 120),
+  visitor_key text not null constraint page_visits_visitor_check check (char_length(visitor_key) between 8 and 80),
+  visited_at timestamptz not null default now()
+);
+
+create index if not exists page_visits_visited_at_idx
+  on public.page_visits (visited_at desc);
+
+create index if not exists page_visits_visitor_day_idx
+  on public.page_visits (visited_at desc, visitor_key);
+
+revoke all on table public.page_visits from public, anon, authenticated;
+grant insert on table public.page_visits to anon, authenticated;
+grant select on table public.page_visits to authenticated;
+grant usage, select on sequence public.page_visits_id_seq to anon, authenticated;
+
+alter table public.page_visits enable row level security;
+
+drop policy if exists "Anyone can record page visit" on public.page_visits;
+create policy "Anyone can record page visit"
+  on public.page_visits
+  for insert
+  to anon, authenticated
+  with check (
+    char_length(visit_path) > 0
+    and char_length(visit_path) <= 120
+    and char_length(visitor_key) between 8 and 80
+  );
+
+drop policy if exists "Only admin can read page visits" on public.page_visits;
+create policy "Only admin can read page visits"
+  on public.page_visits
+  for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.admin_users a
+      where a.user_id = (select auth.uid())
+    )
+  );
+
+create or replace function public.get_traffic_stats(days_back int default 30, months_back int default 12)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_days int := least(greatest(coalesce(days_back, 30), 1), 90);
+  v_months int := least(greatest(coalesce(months_back, 12), 1), 24);
+  v_today_visits bigint;
+  v_today_unique bigint;
+  v_month_visits bigint;
+  v_month_unique bigint;
+  v_total_visits bigint;
+  v_total_unique bigint;
+  v_daily jsonb;
+  v_monthly jsonb;
+begin
+  if not exists (
+    select 1 from public.admin_users a
+    where a.user_id = (select auth.uid())
+  ) then
+    raise exception 'Admin access required' using errcode = '42501';
+  end if;
+
+  select
+    count(*),
+    count(distinct visitor_key)
+  into v_today_visits, v_today_unique
+  from public.page_visits
+  where visited_at >= date_trunc('day', now() at time zone 'utc');
+
+  select
+    count(*),
+    count(distinct visitor_key)
+  into v_month_visits, v_month_unique
+  from public.page_visits
+  where visited_at >= date_trunc('month', now() at time zone 'utc');
+
+  select
+    count(*),
+    count(distinct visitor_key)
+  into v_total_visits, v_total_unique
+  from public.page_visits;
+
+  select coalesce(jsonb_agg(row_to_json(d) order by d.day), '[]'::jsonb)
+  into v_daily
+  from (
+    select
+      to_char(gs.day, 'YYYY-MM-DD') as day,
+      coalesce(v.visits, 0) as visits,
+      coalesce(v.unique_visitors, 0) as unique_visitors
+    from generate_series(
+      (date_trunc('day', now() at time zone 'utc') - ((v_days - 1) || ' days')::interval)::date,
+      (date_trunc('day', now() at time zone 'utc'))::date,
+      interval '1 day'
+    ) as gs(day)
+    left join (
+      select
+        (visited_at at time zone 'utc')::date as day,
+        count(*) as visits,
+        count(distinct visitor_key) as unique_visitors
+      from public.page_visits
+      where visited_at >= date_trunc('day', now() at time zone 'utc') - ((v_days - 1) || ' days')::interval
+      group by 1
+    ) v on v.day = gs.day
+  ) d;
+
+  select coalesce(jsonb_agg(row_to_json(m) order by m.month), '[]'::jsonb)
+  into v_monthly
+  from (
+    select
+      to_char(gs.month_start, 'YYYY-MM') as month,
+      coalesce(v.visits, 0) as visits,
+      coalesce(v.unique_visitors, 0) as unique_visitors
+    from generate_series(
+      (date_trunc('month', now() at time zone 'utc') - ((v_months - 1) || ' months')::interval)::date,
+      (date_trunc('month', now() at time zone 'utc'))::date,
+      interval '1 month'
+    ) as gs(month_start)
+    left join (
+      select
+        date_trunc('month', visited_at at time zone 'utc')::date as month_start,
+        count(*) as visits,
+        count(distinct visitor_key) as unique_visitors
+      from public.page_visits
+      where visited_at >= date_trunc('month', now() at time zone 'utc') - ((v_months - 1) || ' months')::interval
+      group by 1
+    ) v on v.month_start = gs.month_start
+  ) m;
+
+  return jsonb_build_object(
+    'today_visits', v_today_visits,
+    'today_unique', v_today_unique,
+    'month_visits', v_month_visits,
+    'month_unique', v_month_unique,
+    'total_visits', v_total_visits,
+    'total_unique', v_total_unique,
+    'daily', v_daily,
+    'monthly', v_monthly
+  );
+end;
+$$;
+
+revoke all on function public.get_traffic_stats(int, int) from public, anon;
+grant execute on function public.get_traffic_stats(int, int) to authenticated;
+
+-- 7. Enable Realtime Postgres Changes for public.messages and public.page_visits
 alter table public.messages replica identity full;
+alter table public.page_visits replica identity full;
 
 do $$
 begin
   if not exists (
-    select 1
-    from pg_publication_tables
-    where pubname = 'supabase_realtime'
-      and schemaname = 'public'
-      and tablename = 'messages'
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'messages'
   ) then
     alter publication supabase_realtime add table public.messages;
   end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'page_visits'
+  ) then
+    alter publication supabase_realtime add table public.page_visits;
+  end if;
 end
 $$;
-
--- =============================================================================
--- NEXT STEP: Add your Admin User!
--- 1. Go to Supabase Dashboard -> Authentication -> Users -> Add user -> Create new user
--- 2. Replace the email below and run this snippet in the SQL Editor:
---
--- insert into public.admin_users (user_id, label)
--- select id, email from auth.users
--- where email = 'your-admin@example.com'
--- on conflict (user_id) do nothing;
--- =============================================================================

@@ -8,7 +8,7 @@ export function SetupNotice() {
         <div>
           <strong>Supabase environment variables are not configured yet.</strong>
           <div className="muted" style={{ marginTop: 4 }}>
-            Connect a free Supabase project so the admin can publish messages without redeploying Render.
+            Connect a free Supabase project to enable CodeShare dispatches, approvals, and traffic monitoring.
           </div>
         </div>
       </div>

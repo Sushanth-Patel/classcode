@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  fetchMessagesPage,
+  fetchApprovedMessagesPage,
   fetchPinnedMessage,
   isSupabaseConfigured,
   PAGE_SIZE,
@@ -35,7 +35,6 @@ export function useMessages(options?: { trackArrivals?: boolean }) {
     isSupabaseConfigured ? 'connecting' : 'offline',
   );
   const [latestArrival, setLatestArrival] = useState<MessageRow | null>(null);
-  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
 
   const initialLoadDoneRef = useRef(false);
   const messagesRef = useRef<MessageRow[]>([]);
@@ -55,14 +54,13 @@ export function useMessages(options?: { trackArrivals?: boolean }) {
     try {
       const [pinned, page] = await Promise.all([
         fetchPinnedMessage(),
-        fetchMessagesPage(undefined, PAGE_SIZE),
+        fetchApprovedMessagesPage(undefined, PAGE_SIZE),
       ]);
 
       setPinnedMessage(pinned);
       setMessages(page.items);
       setHasMore(page.hasMore);
       setError(null);
-      setLastSyncedAt(new Date());
       initialLoadDoneRef.current = true;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to load messages.';
@@ -80,7 +78,7 @@ export function useMessages(options?: { trackArrivals?: boolean }) {
 
     setLoadingMore(true);
     try {
-      const page = await fetchMessagesPage(lastRow.id, PAGE_SIZE);
+      const page = await fetchApprovedMessagesPage(lastRow.id, PAGE_SIZE);
       setMessages((prev) => {
         const existingIds = new Set(prev.map((m) => m.id));
         const appended = page.items.filter((m) => !existingIds.has(m.id));
@@ -108,7 +106,7 @@ export function useMessages(options?: { trackArrivals?: boolean }) {
     setRealtimeState('connecting');
 
     const channel = client
-      .channel('public-messages-live')
+      .channel('codeshare-approved-feed')
       .on(
         'postgres_changes',
         {
@@ -121,6 +119,8 @@ export function useMessages(options?: { trackArrivals?: boolean }) {
 
           if (payload.eventType === 'INSERT') {
             const inserted = payload.new as MessageRow;
+            if (inserted.status !== 'approved') return;
+
             setMessages((prev) => upsertRow(prev, inserted));
             if (inserted.is_pinned) {
               setPinnedMessage(inserted);
@@ -128,24 +128,36 @@ export function useMessages(options?: { trackArrivals?: boolean }) {
             if (trackArrivals && initialLoadDoneRef.current) {
               setLatestArrival(inserted);
             }
-            setLastSyncedAt(new Date());
           } else if (payload.eventType === 'UPDATE') {
             const updated = payload.new as MessageRow;
-            setMessages((prev) => upsertRow(prev, updated));
-            setPinnedMessage((prevPinned) => {
-              if (updated.is_pinned) return updated;
-              if (prevPinned?.id === updated.id) return null;
-              return prevPinned;
-            });
-            setLastSyncedAt(new Date());
+            const wasInFeed = messagesRef.current.some((m) => m.id === updated.id);
+
+            if (updated.status === 'approved') {
+              setMessages((prev) => upsertRow(prev, updated));
+              setPinnedMessage((prevPinned) => {
+                if (updated.is_pinned) return updated;
+                if (prevPinned?.id === updated.id) return null;
+                return prevPinned;
+              });
+              if (!wasInFeed && trackArrivals && initialLoadDoneRef.current) {
+                setLatestArrival(updated);
+              }
+            } else {
+              // Item moved back to pending or rejected -> remove from public feed
+              setMessages((prev) => prev.filter((item) => item.id !== updated.id));
+              setPinnedMessage((prevPinned) =>
+                prevPinned?.id === updated.id ? null : prevPinned,
+              );
+            }
           } else if (payload.eventType === 'DELETE') {
             const deleted = payload.old as Partial<MessageRow>;
             if (typeof deleted.id === 'number') {
               const deletedId = deleted.id;
               setMessages((prev) => prev.filter((item) => item.id !== deletedId));
-              setPinnedMessage((prevPinned) => (prevPinned?.id === deletedId ? null : prevPinned));
+              setPinnedMessage((prevPinned) =>
+                prevPinned?.id === deletedId ? null : prevPinned,
+              );
               setLatestArrival((prev) => (prev?.id === deletedId ? null : prev));
-              setLastSyncedAt(new Date());
             } else {
               void refresh({ silent: true });
             }
@@ -187,7 +199,6 @@ export function useMessages(options?: { trackArrivals?: boolean }) {
     };
   }, [refresh, trackArrivals]);
 
-  // Safety fallback poll only when Realtime is not actively subscribed
   useEffect(() => {
     if (!isSupabaseConfigured || realtimeState === 'live') return;
     const timer = window.setInterval(() => {
@@ -208,7 +219,6 @@ export function useMessages(options?: { trackArrivals?: boolean }) {
     error,
     realtimeState,
     latestArrival,
-    lastSyncedAt,
     dismissLatestArrival: () => setLatestArrival(null),
     refresh,
     loadMore,

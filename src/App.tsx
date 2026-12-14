@@ -1,28 +1,32 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { Header } from './components/Header';
+import { Header, type AppRoute } from './components/Header';
 import { VisitorPage } from './components/VisitorPage';
 import { useMessages } from './hooks/useMessages';
-import { useTheme } from './hooks/useTheme';
+import { recordPageVisit } from './lib/supabase';
 
 const AdminPage = lazy(() =>
   import('./components/AdminPage').then((mod) => ({ default: mod.AdminPage })),
 );
 
-type Route = 'visitor' | 'admin';
+const SubmitPage = lazy(() =>
+  import('./components/SubmitPage').then((mod) => ({ default: mod.SubmitPage })),
+);
 
-function detectRoute(): Route {
+function detectRoute(): AppRoute {
   if (typeof window === 'undefined') return 'visitor';
   const path = window.location.pathname.toLowerCase();
   const hash = window.location.hash.toLowerCase();
   if (path === '/admin' || path.startsWith('/admin/') || hash === '#/admin') {
     return 'admin';
   }
+  if (path === '/submit' || path.startsWith('/submit/') || hash === '#/submit') {
+    return 'submit';
+  }
   return 'visitor';
 }
 
 export function App() {
-  const [route, setRoute] = useState<Route>(detectRoute);
-  const { theme, toggleTheme } = useTheme();
+  const [route, setRoute] = useState<AppRoute>(detectRoute);
 
   const {
     messages,
@@ -40,10 +44,20 @@ export function App() {
   } = useMessages({ trackArrivals: route === 'visitor' });
 
   useEffect(() => {
-    document.title =
-      route === 'admin'
-        ? 'Admin Console — Text Viewer'
-        : 'Text Viewer — Live Admin Dispatches';
+    if (route === 'admin') {
+      document.title = 'Admin Console — CodeShare';
+    } else if (route === 'submit') {
+      document.title = 'Share & Requests — CodeShare';
+    } else {
+      document.title = 'CodeShare — Live Code & Text Dispatches';
+    }
+  }, [route]);
+
+  // Record visitor traffic on public routes (/ and /submit/)
+  useEffect(() => {
+    if (route === 'admin') return;
+    const visitPath = route === 'submit' ? '/submit/' : '/';
+    void recordPageVisit(visitPath);
   }, [route]);
 
   useEffect(() => {
@@ -54,8 +68,9 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const navigate = useCallback((nextRoute: Route) => {
-    const targetPath = nextRoute === 'admin' ? '/admin/' : '/';
+  const navigate = useCallback((nextRoute: AppRoute) => {
+    const targetPath =
+      nextRoute === 'admin' ? '/admin/' : nextRoute === 'submit' ? '/submit/' : '/';
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, '', targetPath);
     }
@@ -68,14 +83,12 @@ export function App() {
       <Header
         route={route}
         onNavigate={navigate}
-        theme={theme}
-        onToggleTheme={toggleTheme}
         realtimeState={realtimeState}
         onRefresh={() => void refresh()}
       />
 
       <main className="main-content">
-        {route === 'visitor' ? (
+        {route === 'visitor' && (
           <VisitorPage
             messages={messages}
             spotlightMessage={spotlightMessage}
@@ -86,9 +99,26 @@ export function App() {
             latestArrival={latestArrival}
             onDismissArrival={dismissLatestArrival}
             onLoadMore={() => void loadMore()}
-            onNavigateAdmin={() => navigate('admin')}
+            onNavigateSubmit={() => navigate('submit')}
           />
-        ) : (
+        )}
+
+        {route === 'submit' && (
+          <Suspense
+            fallback={
+              <section className="card empty-state">
+                <div className="muted">Loading submission portal...</div>
+              </section>
+            }
+          >
+            <SubmitPage
+              onNavigateHome={() => navigate('visitor')}
+              onNavigateAdmin={() => navigate('admin')}
+            />
+          </Suspense>
+        )}
+
+        {route === 'admin' && (
           <Suspense
             fallback={
               <section className="card empty-state">
@@ -97,13 +127,9 @@ export function App() {
             }
           >
             <AdminPage
-              messages={messages}
               pinnedMessage={pinnedMessage}
-              loadingMessages={loading}
-              hasMore={hasMore}
-              loadingMore={loadingMore}
-              onLoadMore={() => void loadMore()}
-              onRefreshMessages={() => refresh({ silent: true })}
+              onRefreshPublicFeed={() => refresh({ silent: true })}
+              onNavigateSubmit={() => navigate('submit')}
             />
           </Suspense>
         )}

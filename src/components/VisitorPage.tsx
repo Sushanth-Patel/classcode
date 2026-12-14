@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, ArrowUp, Inbox, Search, Sparkles, X } from 'lucide-react';
+import { AlertCircle, ArrowUp, Inbox, Search, Send, Sparkles, X } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import type { MessageFormat, MessageRow } from '../types';
 import { MessageCard } from './MessageCard';
@@ -16,7 +16,7 @@ interface VisitorPageProps {
   latestArrival: MessageRow | null;
   onDismissArrival: () => void;
   onLoadMore: () => void;
-  onNavigateAdmin: () => void;
+  onNavigateSubmit: () => void;
 }
 
 type FormatFilter = 'all' | MessageFormat;
@@ -31,7 +31,7 @@ export function VisitorPage({
   latestArrival,
   onDismissArrival,
   onLoadMore,
-  onNavigateAdmin,
+  onNavigateSubmit,
 }: VisitorPageProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('all');
@@ -43,7 +43,6 @@ export function VisitorPage({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Auto-dismiss live arrival toast after 7 seconds
   useEffect(() => {
     if (!latestArrival) return;
     const timer = window.setTimeout(onDismissArrival, 7000);
@@ -62,7 +61,7 @@ export function VisitorPage({
         return false;
       }
       if (!q) return true;
-      const haystack = `${msg.title ?? ''}\n${msg.source_filename ?? ''}\n${msg.content}`.toLowerCase();
+      const haystack = `${msg.title ?? ''}\n${msg.source_filename ?? ''}\n${msg.author_name ?? ''}\n${msg.content}`.toLowerCase();
       return haystack.includes(q);
     });
   }, [messages, spotlightMessage, isFiltering, formatFilter, searchQuery]);
@@ -73,6 +72,26 @@ export function VisitorPage({
 
   return (
     <>
+      <section className="card share-cta-bar" aria-label="Share code or text">
+        <div>
+          <strong style={{ fontSize: 14.5 }}>Want to share code, data, or text on CodeShare?</strong>
+          <div className="muted" style={{ fontSize: 13 }}>
+            Register a free account to submit your snippet — once the admin approves it, it goes live here for everyone.
+          </div>
+        </div>
+        <a
+          href="/submit/"
+          className="btn btn-primary btn-sm"
+          onClick={(e) => {
+            e.preventDefault();
+            onNavigateSubmit();
+          }}
+        >
+          <Send size={13} />
+          <span>Register &amp; Share</span>
+        </a>
+      </section>
+
       {error && (
         <div className="alert alert-error" role="alert">
           <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
@@ -85,30 +104,31 @@ export function VisitorPage({
 
       {loading ? (
         <section className="card empty-state">
-          <div className="muted">Loading live messages...</div>
+          <div className="muted">Loading live shares...</div>
         </section>
       ) : !spotlightMessage ? (
         <section className="card empty-state">
           <Inbox size={32} strokeWidth={1.6} />
-          <div style={{ fontWeight: 600, color: 'var(--text)' }}>No messages published yet</div>
-          <div className="muted" style={{ maxWidth: 420, fontSize: 14 }}>
-            Once the admin sends a message or uploads a text file, it appears here immediately without redeploying.
+          <div style={{ fontWeight: 600, color: 'var(--text)' }}>No public posts yet</div>
+          <div className="muted" style={{ maxWidth: 440, fontSize: 14 }}>
+            Admin dispatches and approved user submissions appear here in real time with no redeploy needed.
           </div>
           <a
-            href="/admin/"
+            href="/submit/"
             className="btn btn-primary"
             style={{ marginTop: 6 }}
             onClick={(e) => {
               e.preventDefault();
-              onNavigateAdmin();
+              onNavigateSubmit();
             }}
           >
-            Go to Admin Console
+            <Send size={14} />
+            <span>Submit Code / Text</span>
           </a>
         </section>
       ) : (
         <>
-          <section aria-label="Spotlight message">
+          <section aria-label="Spotlight post">
             <MessageCard
               message={spotlightMessage}
               variant="spotlight"
@@ -117,10 +137,10 @@ export function VisitorPage({
             />
           </section>
 
-          <section aria-label="Message history">
+          <section aria-label="Shared feed history">
             <div className="section-header">
               <h2 className="section-title">
-                <span>Message History</span>
+                <span>Shared Feed</span>
                 <span className="count-pill">{historyMessages.length}</span>
               </h2>
 
@@ -130,10 +150,10 @@ export function VisitorPage({
                   <input
                     type="search"
                     className="input"
-                    placeholder="Search text, title, or filename..."
+                    placeholder="Search code, title, author, or file..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    aria-label="Search message history"
+                    aria-label="Search shared feed"
                   />
                 </div>
 
@@ -158,8 +178,8 @@ export function VisitorPage({
               <div className="card empty-state" style={{ padding: '28px 20px' }}>
                 <div className="muted" style={{ fontSize: 14 }}>
                   {isFiltering
-                    ? 'No loaded messages match your filter.'
-                    : 'Older dispatches will appear here as the admin publishes more messages.'}
+                    ? 'No loaded posts match your filter.'
+                    : 'Older dispatches and approved community shares will appear here.'}
                 </div>
               </div>
             ) : (
@@ -184,7 +204,7 @@ export function VisitorPage({
                   disabled={loadingMore}
                   onClick={onLoadMore}
                 >
-                  {loadingMore ? 'Loading...' : 'Load older messages'}
+                  {loadingMore ? 'Loading...' : 'Load older posts'}
                 </button>
               </div>
             )}
@@ -196,7 +216,9 @@ export function VisitorPage({
         <div className="arrival-toast" role="status">
           <Sparkles size={16} style={{ color: 'var(--accent)', flexShrink: 0 }} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 600 }}>New message from Admin</div>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>
+              {latestArrival.is_admin_post ? 'New dispatch from Admin' : 'New approved share'}
+            </div>
             <div
               className="muted"
               style={{

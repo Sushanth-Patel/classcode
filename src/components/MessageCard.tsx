@@ -9,7 +9,9 @@ import {
   FileText,
   Maximize2,
   Pin,
+  ShieldCheck,
   Sparkles,
+  User,
 } from 'lucide-react';
 import { copyTextToClipboard, downloadMessageAsFile } from '../lib/fileUtils';
 import { formatExactTime, formatRelativeTime } from '../lib/formatTime';
@@ -73,13 +75,25 @@ export function MessageCard({ message, variant, nowMs, onOpenReader }: MessageCa
             {variant === 'spotlight' && (
               <span className={`badge ${message.is_pinned ? 'badge-pin' : 'badge-accent'}`}>
                 {message.is_pinned ? <Pin size={11} /> : <Sparkles size={11} />}
-                <span>{message.is_pinned ? 'Pinned Notice' : 'Latest Dispatch'}</span>
+                <span>{message.is_pinned ? 'Pinned Notice' : 'Latest Share'}</span>
               </span>
             )}
             {variant === 'feed' && message.is_pinned && (
               <span className="badge badge-pin">
                 <Pin size={11} />
                 <span>Pinned</span>
+              </span>
+            )}
+
+            {message.is_admin_post ? (
+              <span className="badge badge-accent">
+                <ShieldCheck size={11} />
+                <span>Admin</span>
+              </span>
+            ) : (
+              <span className="badge">
+                <User size={11} />
+                <span>{message.author_name || 'Member'}</span>
               </span>
             )}
 
